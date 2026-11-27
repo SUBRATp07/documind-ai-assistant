@@ -1,0 +1,631 @@
+import { useEffect, useState, useRef } from "react";
+import {
+  Plus,
+  Send,
+  FileText,
+  Upload,
+  Trash2,
+  Bot,
+  X,
+  Sparkles,
+  Copy,
+  Check,
+  Paperclip,
+  BookOpen,
+  ListChecks,
+  FileSearch,
+  Lightbulb,
+  MessageCircle,
+  PanelRightClose,
+  PanelRightOpen,
+} from "lucide-react";
+import ReactMarkdown from "react-markdown";
+import api from "../api/axios";
+
+const FEATURE_CARDS = [
+  {
+    title: "Executive Summary",
+    desc: "Condense the entire document into clear bullet takeaways",
+    prompt: "Provide an executive summary of this document with key takeaways.",
+    icon: BookOpen,
+    color: "bg-purple-50 text-purple-600 border-purple-200/70",
+  },
+  {
+    title: "Extract Key Details",
+    desc: "Pull out dates, metrics, policies, and core requirements",
+    prompt: "Extract all important facts, numbers, dates, and rules from this document.",
+    icon: FileSearch,
+    color: "bg-fuchsia-50 text-fuchsia-600 border-fuchsia-200/70",
+  },
+  {
+    title: "Action Items & Next Steps",
+    desc: "Identify tasks, deliverables, and responsibilities",
+    prompt: "List all action items, deliverables, or next steps mentioned in this document.",
+    icon: ListChecks,
+    color: "bg-amber-50 text-amber-600 border-amber-200/70",
+  },
+  {
+    title: "Deep Q&A Check",
+    desc: "Ask specific questions grounded strictly in your file",
+    prompt: "What are the top 3 most critical insights someone should know from this file?",
+    icon: Lightbulb,
+    color: "bg-emerald-50 text-emerald-600 border-emerald-200/70",
+  },
+];
+
+export default function Workspace() {
+  const [documents, setDocuments] = useState([]);
+  const [sessions, setSessions] = useState([]);
+  const [activeSession, setActiveSession] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [selectedDocId, setSelectedDocId] = useState("");
+  const [question, setQuestion] = useState("");
+  const [sending, setSending] = useState(false);
+  const [copiedId, setCopiedId] = useState(null);
+  const [rightPanelOpen, setRightPanelOpen] = useState(true);
+
+  // Upload modal state
+  const [showUpload, setShowUpload] = useState(false);
+  const [uploadTitle, setUploadTitle] = useState("");
+  const [uploadText, setUploadText] = useState("");
+  const [uploadFile, setUploadFile] = useState(null);
+  const [uploading, setUploading] = useState(false);
+
+  const messagesEndRef = useRef(null);
+  const username = localStorage.getItem("username") || "there";
+
+  const loadInitialData = async () => {
+    const [docsRes, sessRes] = await Promise.all([
+      api.get("/documents/"),
+      api.get("/sessions/"),
+    ]);
+    setDocuments(docsRes.data);
+    setSessions(sessRes.data);
+    if (sessRes.data.length > 0 && !activeSession) {
+      selectSession(sessRes.data[0].id);
+    }
+  };
+
+  useEffect(() => {
+    loadInitialData();
+  }, []);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, sending]);
+
+  const selectSession = async (sessionId) => {
+    const res = await api.get(`/sessions/${sessionId}/`);
+    setActiveSession(res.data);
+    setMessages(res.data.messages || []);
+    setSelectedDocId(res.data.document || "");
+  };
+
+  const handleNewChat = async (docIdOverride = null) => {
+    const targetDocId = docIdOverride !== null ? docIdOverride : selectedDocId;
+    const payload = targetDocId ? { document: targetDocId } : {};
+    const res = await api.post("/sessions/", payload);
+    setSessions([res.data, ...sessions]);
+    setActiveSession(res.data);
+    setMessages([]);
+    if (docIdOverride !== null) setSelectedDocId(docIdOverride);
+  };
+
+  const submitQuestion = async (textToAsk) => {
+    if (!textToAsk.trim() || sending) return;
+
+    let currentSession = activeSession;
+    if (!currentSession) {
+      const payload = selectedDocId ? { document: selectedDocId } : {};
+      const created = await api.post("/sessions/", payload);
+      currentSession = created.data;
+      setActiveSession(currentSession);
+      setSessions([currentSession, ...sessions]);
+    }
+
+    setQuestion("");
+    setSending(true);
+
+    const tempMsg = { id: Date.now(), role: "user", content: textToAsk };
+    setMessages((prev) => [...prev, tempMsg]);
+
+    try {
+      const res = await api.post(`/sessions/${currentSession.id}/ask/`, {
+        question: textToAsk,
+      });
+      setMessages((prev) => [
+        ...prev.filter((m) => m.id !== tempMsg.id),
+        res.data.user_message,
+        res.data.assistant_message,
+      ]);
+      const sessRes = await api.get("/sessions/");
+      setSessions(sessRes.data);
+    } catch (err) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now() + 1,
+          role: "assistant",
+          content: `⚠️ **Error:** ${err.response?.data?.error || "Failed to reach Gemini API."}`,
+        },
+      ]);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleAsk = (e) => {
+    e.preventDefault();
+    submitQuestion(question);
+  };
+
+  const handleUploadSubmit = async (e) => {
+    e.preventDefault();
+    setUploading(true);
+    try {
+      const formData = new FormData();
+      if (uploadTitle) formData.append("title", uploadTitle);
+      if (uploadFile) {
+        formData.append("file", uploadFile);
+      } else {
+        formData.append("text", uploadText);
+      }
+
+      const res = await api.post("/documents/", formData);
+      setDocuments([res.data, ...documents]);
+      setSelectedDocId(res.data.id);
+
+      const newSess = await api.post("/sessions/", { document: res.data.id });
+      setSessions([newSess.data, ...sessions]);
+      setActiveSession(newSess.data);
+      setMessages([]);
+
+      setShowUpload(false);
+      setUploadTitle("");
+      setUploadText("");
+      setUploadFile(null);
+    } catch (err) {
+      alert(err.response?.data?.error || "Upload failed.");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleDeleteSession = async (e, id) => {
+    e.stopPropagation();
+    await api.delete(`/sessions/${id}/`);
+    const remaining = sessions.filter((s) => s.id !== id);
+    setSessions(remaining);
+    if (activeSession?.id === id) {
+      setActiveSession(null);
+      setMessages([]);
+    }
+  };
+
+  const handleDeleteDoc = async (e, id) => {
+    e.stopPropagation();
+    await api.delete(`/documents/${id}/`);
+    setDocuments(documents.filter((d) => d.id !== id));
+    if (selectedDocId === id) setSelectedDocId("");
+  };
+
+  const copyMessage = (id, text) => {
+    navigator.clipboard.writeText(text);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 1800);
+  };
+
+  const selectedDocObj = documents.find((d) => d.id === selectedDocId);
+
+  return (
+    <div className="flex h-full overflow-hidden bg-[#F8F9FC]">
+      {/* Center Conversational Area */}
+      <section className="flex-1 flex flex-col min-w-0 relative">
+        {/* Top Clean Header Bar */}
+        <header className="h-16 bg-white/80 backdrop-blur-md border-b border-slate-200/80 px-6 flex items-center justify-between shrink-0 z-10">
+          <div className="flex items-center gap-3 min-w-0">
+            <h1 className="text-sm font-bold text-slate-900 truncate">
+              {activeSession?.title || "New AI Conversation"}
+            </h1>
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-purple-50 text-purple-700 border border-purple-200/70">
+              <Sparkles className="w-3 h-3 text-purple-600" />
+              Gemini Flash
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <button
+              onClick={() => handleNewChat()}
+              className="px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs shadow-purple-600/20 transition cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" /> New Chat
+            </button>
+            <button
+              onClick={() => setRightPanelOpen(!rightPanelOpen)}
+              title="Toggle Knowledge & History Panel"
+              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200/70 text-slate-600 transition cursor-pointer"
+            >
+              {rightPanelOpen ? (
+                <PanelRightClose className="w-4 h-4" />
+              ) : (
+                <PanelRightOpen className="w-4 h-4" />
+              )}
+            </button>
+          </div>
+        </header>
+
+        {/* Scrollable Chat Feed */}
+        <div className="flex-1 overflow-y-auto px-4 md:px-10 py-6">
+          {messages.length === 0 ? (
+            <div className="h-full flex flex-col items-center justify-center max-w-2xl mx-auto text-center">
+              <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-purple-600 to-fuchsia-600 text-white flex items-center justify-center shadow-lg shadow-purple-500/25 mb-5">
+                <Sparkles className="w-7 h-7" />
+              </div>
+              <h2 className="text-2xl font-bold text-slate-900 tracking-tight mb-2">
+                Hello, {username}! How can I assist you?
+              </h2>
+              <p className="text-sm text-slate-500 max-w-md mb-8">
+                {selectedDocObj
+                  ? `Currently connected to "${selectedDocObj.title}" (${selectedDocObj.word_count} words). Choose a prompt card or type below.`
+                  : "Select a document from the right panel or upload a PDF to get source-grounded answers."}
+              </p>
+
+              {/* 2x2 Dribbble-style Feature Prompt Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 w-full text-left">
+                {FEATURE_CARDS.map((card) => {
+                  const Icon = card.icon;
+                  return (
+                    <button
+                      key={card.title}
+                      type="button"
+                      onClick={() => submitQuestion(card.prompt)}
+                      className="p-4 rounded-2xl bg-white hover:bg-purple-50/40 border border-slate-200/80 hover:border-purple-300 shadow-xs hover:shadow-md hover:shadow-purple-950/5 transition cursor-pointer group flex items-start gap-3.5"
+                    >
+                      <div className={`p-2.5 rounded-xl border shrink-0 ${card.color}`}>
+                        <Icon className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <div className="text-xs font-bold text-slate-900 group-hover:text-purple-700 transition">
+                          {card.title}
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                          {card.desc}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="max-w-3xl mx-auto space-y-6">
+              {messages.map((msg) => (
+                <div
+                  key={msg.id}
+                  className={`flex gap-3.5 ${
+                    msg.role === "user" ? "justify-end" : "justify-start"
+                  }`}
+                >
+                  {msg.role !== "user" && (
+                    <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-purple-600 to-fuchsia-600 text-white flex items-center justify-center shrink-0 mt-0.5 shadow-xs">
+                      <Bot className="w-4 h-4" />
+                    </div>
+                  )}
+
+                  <div
+                    className={`max-w-[82%] rounded-2xl px-5 py-3.5 text-sm leading-relaxed ${
+                      msg.role === "user"
+                        ? "bg-purple-600 text-white shadow-sm shadow-purple-600/20 rounded-br-sm"
+                        : "bg-white border border-slate-200/80 text-slate-800 shadow-xs prose prose-slate prose-sm max-w-none rounded-bl-sm"
+                    }`}
+                  >
+                    {msg.role === "user" ? (
+                      msg.content
+                    ) : (
+                      <>
+                        <ReactMarkdown>{msg.content}</ReactMarkdown>
+                        <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
+                          <div className="flex gap-3">
+                            {msg.prompt_tokens > 0 && (
+                              <span>Prompt: {msg.prompt_tokens} tok</span>
+                            )}
+                            {msg.completion_tokens > 0 && (
+                              <span>Response: {msg.completion_tokens} tok</span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => copyMessage(msg.id, msg.content)}
+                            className="inline-flex items-center gap-1 text-slate-500 hover:text-purple-600 font-medium transition cursor-pointer"
+                          >
+                            {copiedId === msg.id ? (
+                              <>
+                                <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                <span className="text-emerald-600">Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+              ))}
+
+              {/* Animated Thinking Indicator */}
+              {sending && (
+                <div className="flex gap-3.5 items-center">
+                  <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-purple-600 to-fuchsia-600 text-white flex items-center justify-center shrink-0">
+                    <Bot className="w-4 h-4" />
+                  </div>
+                  <div className="bg-white border border-slate-200/80 rounded-2xl px-4 py-3 shadow-xs flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-purple-500 animate-bounce [animation-delay:-0.3s]" />
+                    <span className="w-2 h-2 rounded-full bg-purple-500 animate-bounce [animation-delay:-0.15s]" />
+                    <span className="w-2 h-2 rounded-full bg-purple-500 animate-bounce" />
+                  </div>
+                </div>
+              )}
+
+              <div ref={messagesEndRef} />
+            </div>
+          )}
+        </div>
+
+        {/* Rich Multi-Action Prompt Composer */}
+        <div className="px-4 md:px-10 pb-5 pt-2 bg-gradient-to-t from-[#F8F9FC] via-[#F8F9FC] to-transparent">
+          <form onSubmit={handleAsk} className="max-w-3xl mx-auto">
+            <div className="bg-white border border-slate-200/90 focus-within:border-purple-400 focus-within:ring-4 focus-within:ring-purple-500/10 rounded-2xl p-2.5 shadow-lg shadow-slate-200/50 transition">
+              {/* Top Context Pill Bar inside Composer */}
+              <div className="flex items-center justify-between px-2 pb-2 mb-1.5 border-b border-slate-100">
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-medium text-slate-400">Source:</span>
+                  <select
+                    value={selectedDocId}
+                    onChange={(e) => setSelectedDocId(e.target.value)}
+                    className="bg-purple-50 text-purple-700 font-semibold text-[11px] rounded-lg px-2.5 py-1 border border-purple-200/60 focus:outline-none cursor-pointer"
+                  >
+                    <option value="">General AI (No File)</option>
+                    {documents.map((doc) => (
+                      <option key={doc.id} value={doc.id}>
+                        {doc.title} ({doc.word_count} words)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowUpload(true)}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-purple-600 transition cursor-pointer"
+                >
+                  <Paperclip className="w-3.5 h-3.5" />
+                  Attach PDF / Note
+                </button>
+              </div>
+
+              {/* Input Row */}
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={question}
+                  onChange={(e) => setQuestion(e.target.value)}
+                  placeholder={
+                    selectedDocObj
+                      ? `Ask a question about ${selectedDocObj.title}...`
+                      : "Type your message or attach a document..."
+                  }
+                  className="flex-1 bg-transparent px-2.5 py-1.5 text-sm text-slate-900 placeholder-slate-400 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={sending || !question.trim()}
+                  className="px-4 py-2 bg-purple-600 hover:bg-purple-700 disabled:opacity-40 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-xs shadow-purple-600/20 transition cursor-pointer shrink-0"
+                >
+                  <span>Send</span>
+                  <Send className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      {/* Right Knowledge Sources & Chat History Panel */}
+      {rightPanelOpen && (
+        <aside className="w-80 bg-white border-l border-slate-200/80 flex flex-col shrink-0">
+          {/* Knowledge Base Header */}
+          <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+            <div>
+              <h3 className="text-xs font-bold text-slate-900">Knowledge Sources</h3>
+              <p className="text-[11px] text-slate-400">{documents.length} indexed files</p>
+            </div>
+            <button
+              onClick={() => setShowUpload(true)}
+              className="px-2.5 py-1.5 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" /> Add
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-3 space-y-5">
+            {/* Documents List */}
+            <div className="space-y-1.5">
+              {documents.map((doc) => {
+                const isSelected = selectedDocId === doc.id;
+                return (
+                  <div
+                    key={doc.id}
+                    onClick={() => handleNewChat(doc.id)}
+                    title="Click to chat with this document"
+                    className={`group flex items-center justify-between p-2.5 rounded-xl border text-xs cursor-pointer transition ${
+                      isSelected
+                        ? "bg-purple-50/80 border-purple-200 text-purple-900"
+                        : "bg-slate-50/70 hover:bg-slate-100/80 border-slate-200/60 text-slate-700"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0 pr-2">
+                      <div
+                        className={`p-2 rounded-lg shrink-0 ${
+                          isSelected
+                            ? "bg-purple-600 text-white"
+                            : "bg-white text-purple-600 border border-slate-200/70"
+                        }`}
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                      </div>
+                      <div className="truncate">
+                        <div className="font-semibold truncate">{doc.title}</div>
+                        <div className="text-[10px] text-slate-400">
+                          {doc.word_count} words · {doc.file_type.toUpperCase()}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      onClick={(e) => handleDeleteDoc(e, doc.id)}
+                      className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-600 p-1 transition cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Recent Chat Sessions */}
+            <div>
+              <div className="px-1.5 mb-2 flex items-center justify-between">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Recent Chats ({sessions.length})
+                </span>
+              </div>
+              <div className="space-y-1">
+                {sessions.map((sess) => {
+                  const isActive = activeSession?.id === sess.id;
+                  return (
+                    <div
+                      key={sess.id}
+                      onClick={() => selectSession(sess.id)}
+                      className={`group flex items-center justify-between px-3 py-2.5 rounded-xl text-xs cursor-pointer transition ${
+                        isActive
+                          ? "bg-slate-900 text-white shadow-xs"
+                          : "text-slate-600 hover:bg-slate-100/80"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 truncate pr-2">
+                        <MessageCircle
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            isActive ? "text-purple-400" : "text-slate-400"
+                          }`}
+                        />
+                        <div className="truncate">
+                          <div className="font-semibold truncate">{sess.title}</div>
+                          <div
+                            className={`text-[10px] truncate ${
+                              isActive ? "text-slate-400" : "text-slate-400"
+                            }`}
+                          >
+                            {sess.document_title}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        onClick={(e) => handleDeleteSession(e, sess.id)}
+                        className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-500 p-1 transition cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </aside>
+      )}
+
+      {/* Document Upload Modal */}
+      {showUpload && (
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-lg p-6 shadow-2xl">
+            <div className="flex items-center justify-between mb-5">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Upload Knowledge Source</h3>
+                <p className="text-xs text-slate-500">
+                  Add a PDF, TXT, or Markdown file to query with Gemini.
+                </p>
+              </div>
+              <button
+                onClick={() => setShowUpload(false)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUploadSubmit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Document Title (optional)
+                </label>
+                <input
+                  type="text"
+                  value={uploadTitle}
+                  onChange={(e) => setUploadTitle(e.target.value)}
+                  placeholder="e.g., Product Roadmap 2026"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm text-slate-900 focus:bg-white focus:outline-none focus:border-purple-500"
+                />
+              </div>
+
+              <label className="flex flex-col items-center justify-center border-2 border-dashed border-purple-200 hover:border-purple-400 rounded-2xl p-6 cursor-pointer bg-purple-50/40 transition">
+                <div className="w-10 h-10 rounded-xl bg-purple-100 text-purple-600 flex items-center justify-center mb-2">
+                  <Upload className="w-5 h-5" />
+                </div>
+                <span className="text-xs font-semibold text-slate-800">
+                  {uploadFile ? uploadFile.name : "Click to choose a PDF, TXT, or MD file"}
+                </span>
+                <span className="text-[11px] text-slate-400 mt-1">
+                  Text-based PDFs up to 10MB
+                </span>
+                <input
+                  type="file"
+                  accept=".pdf,.txt,.md"
+                  onChange={(e) => setUploadFile(e.target.files[0])}
+                  className="hidden"
+                />
+              </label>
+
+              <div className="relative flex py-1 items-center">
+                <div className="flex-grow border-t border-slate-200" />
+                <span className="flex-shrink mx-3 text-[10px] font-semibold text-slate-400 uppercase">
+                  or paste raw text
+                </span>
+                <div className="flex-grow border-t border-slate-200" />
+              </div>
+
+              <textarea
+                rows="4"
+                value={uploadText}
+                onChange={(e) => setUploadText(e.target.value)}
+                placeholder="Paste meeting notes, articles, or documentation..."
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-sm text-slate-900 focus:bg-white focus:outline-none focus:border-purple-500"
+              />
+
+              <button
+                type="submit"
+                disabled={uploading || (!uploadFile && !uploadText.trim())}
+                className="w-full py-3 bg-purple-600 hover:bg-purple-700 disabled:opacity-40 text-white rounded-xl text-xs font-semibold shadow-md shadow-purple-600/20 cursor-pointer transition"
+              >
+                {uploading ? "Extracting & Indexing..." : "Index Document & Start Chat"}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
