@@ -1,66 +1,66 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Sparkles, User, Lock, ArrowRight, FileText, Zap, ShieldCheck } from "lucide-react";
+import { Sparkles, User, Mail, Lock, ArrowRight, FileText, Zap, ShieldCheck } from "lucide-react";
 import api from "../api/axios";
 
 export default function Login() {
   const [isRegister, setIsRegister] = useState(false);
   const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [demoLoading, setDemoLoading] = useState(false);
   const [error, setError] = useState("");
   const navigate = useNavigate();
 
-  const handleAuthSuccess = (data, fallbackUsername) => {
+  const saveSessionAndRedirect = (data, fallbackUsername) => {
     localStorage.setItem("access_token", data.access);
-    if (data.refresh) localStorage.setItem("refresh_token", data.refresh);
+    localStorage.setItem("refresh_token", data.refresh);
     localStorage.setItem("username", data.username || fallbackUsername);
     navigate("/");
   };
 
+  const handleDemoLogin = async () => {
+    setDemoLoading(true);
+    setError("");
+    try {
+      const res = await api.post("/auth/demo-login/");
+      saveSessionAndRedirect(res.data, "demo_client");
+    } catch {
+      setError("Demo login failed. Ensure the Django server is running.");
+    } finally {
+      setDemoLoading(false);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setError("");
     setLoading(true);
+    setError("");
     try {
-      const endpoint = isRegister ? "/register/" : "/login/";
-      const res = await api.post(endpoint, { username, password });
-      handleAuthSuccess(res.data, username);
+      if (isRegister) {
+        await api.post("/auth/register/", { username, email, password });
+      }
+      const loginRes = await api.post("/auth/login/", { username, password });
+      saveSessionAndRedirect(loginRes.data, username);
     } catch (err) {
       setError(
-        err.response?.data?.error ||
-          err.response?.data?.detail ||
-          "Authentication failed. Please check your credentials."
+        err.response?.data?.detail || "Authentication failed. Check your credentials."
       );
     } finally {
       setLoading(false);
     }
   };
 
-  const handleDemoLogin = async () => {
-    setError("");
-    setDemoLoading(true);
-    try {
-      const res = await api.post("/demo-login/");
-      handleAuthSuccess(res.data, res.data.username || "Demo User");
-    } catch (err) {
-      setError(
-        err.response?.data?.error ||
-          "Demo login failed. If the Render server was sleeping, wait 30s and click again."
-      );
-    } finally {
-      setDemoLoading(false);
-    }
-  };
-
   return (
-    <div className="min-h-dvh bg-[#F8F9FC] flex items-center justify-center p-4 md:p-8 selection:bg-purple-100 selection:text-purple-900">
-      <div className="w-full max-w-5xl bg-white rounded-3xl shadow-2xl shadow-purple-950/10 border border-slate-200/80 overflow-hidden grid grid-cols-1 lg:grid-cols-12">
-        
+    <div className="min-h-dvh bg-[#F8F9FC] flex items-center justify-center p-4 md:p-8 selection:bg-purple-100 selection:text-purple-900 relative overflow-hidden">
+      {/* Soft Purple Ambient Orbs */}
+      <div className="absolute -top-32 -left-32 w-96 h-96 bg-purple-300/30 rounded-full blur-3xl pointer-events-none" />
+      <div className="absolute -bottom-32 -right-32 w-96 h-96 bg-fuchsia-300/25 rounded-full blur-3xl pointer-events-none" />
+
+      <div className="w-full max-w-5xl bg-white rounded-3xl shadow-2xl shadow-purple-950/10 border border-slate-200/80 overflow-hidden grid grid-cols-1 lg:grid-cols-12 relative z-10">
         {/* LEFT SIDE: Dark Obsidian Brand & Logo Showcase */}
         <div className="lg:col-span-6 bg-[#0B0A10] text-white p-7 sm:p-10 flex flex-col justify-between relative overflow-hidden">
-          {/* Subtle Ambient Violet Glow */}
           <div className="pointer-events-none absolute -top-24 -left-24 w-72 h-72 rounded-full bg-purple-600/20 blur-3xl" />
           <div className="pointer-events-none absolute -bottom-24 -right-24 w-72 h-72 rounded-full bg-fuchsia-600/15 blur-3xl" />
 
@@ -83,7 +83,7 @@ export default function Login() {
             </div>
 
             <p className="text-xs sm:text-sm text-slate-300 max-w-sm mt-5 leading-relaxed">
-              Upload PDFs, reports, or technical notes and get instant, source-grounded answers powered by Google Gemini.
+              Upload PDFs, reports, or SOPs and get instant, source-grounded answers powered by Google Gemini.
             </p>
           </div>
 
@@ -134,7 +134,7 @@ export default function Login() {
             <div className="relative flex py-5 items-center">
               <div className="flex-grow border-t border-slate-200" />
               <span className="flex-shrink mx-3 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                or continue with credentials
+                or continue with email
               </span>
               <div className="flex-grow border-t border-slate-200" />
             </div>
@@ -158,10 +158,29 @@ export default function Login() {
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder="johndoe"
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-2.5 text-base md:text-sm text-slate-900 focus:bg-white focus:outline-none focus:border-purple-500 transition"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-2.5 text-base md:text-sm text-slate-900 focus:bg-white focus:outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-500/15 transition"
                   />
                 </div>
               </div>
+
+              {isRegister && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Email
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@company.com"
+                      className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-2.5 text-base md:text-sm text-slate-900 focus:bg-white focus:outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-500/15 transition"
+                    />
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
@@ -175,7 +194,7 @@ export default function Login() {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-2.5 text-base md:text-sm text-slate-900 focus:bg-white focus:outline-none focus:border-purple-500 transition"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-2.5 text-base md:text-sm text-slate-900 focus:bg-white focus:outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-500/15 transition"
                   />
                 </div>
               </div>
@@ -186,7 +205,7 @@ export default function Login() {
                 className="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold shadow-md transition cursor-pointer"
               >
                 {loading
-                  ? "Please wait..."
+                  ? "Signing in..."
                   : isRegister
                   ? "Create Account"
                   : "Sign In"}
@@ -201,14 +220,13 @@ export default function Login() {
                   setIsRegister(!isRegister);
                   setError("");
                 }}
-                className="text-purple-600 hover:text-purple-700 font-semibold cursor-pointer"
+                className="text-purple-600 hover:underline font-semibold cursor-pointer"
               >
                 {isRegister ? "Sign In" : "Sign Up"}
               </button>
             </p>
           </div>
         </div>
-
       </div>
     </div>
   );
