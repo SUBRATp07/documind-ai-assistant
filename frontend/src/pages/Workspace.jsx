@@ -29,28 +29,28 @@ const FEATURE_CARDS = [
     desc: "Condense the entire document into clear bullet takeaways",
     prompt: "Provide an executive summary of this document with key takeaways.",
     icon: BookOpen,
-    color: "bg-purple-50 text-purple-600 border-purple-200/70",
+    color: "bg-purple-500/15 text-purple-300 border-purple-500/30",
   },
   {
     title: "Extract Key Details",
     desc: "Pull out dates, metrics, policies, and core requirements",
     prompt: "Extract all important facts, numbers, dates, and rules from this document.",
     icon: FileSearch,
-    color: "bg-fuchsia-50 text-fuchsia-600 border-fuchsia-200/70",
+    color: "bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30",
   },
   {
     title: "Action Items & Next Steps",
     desc: "Identify tasks, deliverables, and responsibilities",
     prompt: "List all action items, deliverables, or next steps mentioned in this document.",
     icon: ListChecks,
-    color: "bg-amber-50 text-amber-600 border-amber-200/70",
+    color: "bg-amber-500/15 text-amber-300 border-amber-500/30",
   },
   {
     title: "Deep Q&A Check",
     desc: "Ask specific questions grounded strictly in your file",
     prompt: "What are the top 3 most critical insights someone should know from this file?",
     icon: Lightbulb,
-    color: "bg-emerald-50 text-emerald-600 border-emerald-200/70",
+    color: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
   },
 ];
 
@@ -223,25 +223,28 @@ export default function Workspace() {
   const selectedDocObj = documents.find((d) => d.id === selectedDocId);
 
   return (
-    <div className="flex h-full overflow-hidden bg-[#F8F9FC] relative">
+    <div className="flex h-full overflow-hidden bg-[#07060B] relative">
+      {/* Ambient Background Glow */}
+      <div className="pointer-events-none absolute top-1/4 left-1/3 w-[28rem] h-[28rem] rounded-full bg-purple-700/10 blur-3xl" />
+
       {/* Mobile Backdrop Overlay for Right Sources Drawer */}
       {mobileSourcesOpen && (
         <div
           onClick={() => setMobileSourcesOpen(false)}
-          className="fixed inset-0 z-30 bg-slate-900/40 backdrop-blur-xs md:hidden"
+          className="fixed inset-0 z-30 bg-black/70 backdrop-blur-xs md:hidden"
         />
       )}
 
       {/* Center Conversational Area */}
-      <section className="flex-1 flex flex-col min-w-0 relative">
-        {/* Top Clean Header Bar */}
-        <header className="h-14 md:h-16 bg-white/80 backdrop-blur-md border-b border-slate-200/80 px-3.5 md:px-6 flex items-center justify-between gap-2 shrink-0 z-10">
+      <section className="flex-1 flex flex-col min-w-0 relative z-10">
+        {/* Top Header Bar */}
+        <header className="h-14 md:h-16 bg-[#0B0A10]/85 backdrop-blur-md border-b border-white/10 px-3.5 md:px-6 flex items-center justify-between gap-2 shrink-0 z-10">
           <div className="flex items-center gap-2.5 min-w-0">
-            <h1 className="text-sm font-bold text-slate-900 truncate">
+            <h1 className="text-sm font-bold text-white truncate">
               {activeSession?.title || "New AI Conversation"}
             </h1>
-            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-purple-50 text-purple-700 border border-purple-200/70 shrink-0">
-              <Sparkles className="w-3 h-3 text-purple-600" />
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-purple-500/15 text-purple-300 border border-purple-500/30 shrink-0">
+              <Sparkles className="w-3 h-3 text-fuchsia-400" />
               Gemini Flash
             </span>
           </div>
@@ -250,7 +253,7 @@ export default function Workspace() {
             <button
               type="button"
               onClick={() => handleNewChat()}
-              className="px-3 md:px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs shadow-purple-600/20 transition cursor-pointer"
+              className="px-3 md:px-3.5 py-2 rounded-xl bg-gradient-to-r from-purple-600 to-fuchsia-600 hover:from-purple-500 hover:to-fuchsia-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm shadow-purple-600/30 transition cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>New Chat</span>
@@ -260,10 +263,10 @@ export default function Workspace() {
             <button
               type="button"
               onClick={() => setMobileSourcesOpen(true)}
-              className="md:hidden px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200/70 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+              className="md:hidden px-2.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/10 border border-white/10 text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
               aria-label="Open Knowledge Sources"
             >
-              <FolderOpen className="w-4 h-4 text-purple-600" />
+              <FolderOpen className="w-4 h-4 text-purple-400" />
               <span>Sources</span>
             </button>
 
@@ -272,7 +275,7 @@ export default function Workspace() {
               type="button"
               onClick={() => setRightPanelOpen(!rightPanelOpen)}
               title="Toggle Knowledge & History Panel"
-              className="hidden md:inline-flex p-2 rounded-xl bg-slate-100 hover:bg-slate-200/70 text-slate-600 transition cursor-pointer"
+              className="hidden md:inline-flex p-2 rounded-xl bg-white/[0.05] hover:bg-white/10 border border-white/10 text-slate-300 transition cursor-pointer"
             >
               {rightPanelOpen ? (
                 <PanelRightClose className="w-4 h-4" />
@@ -287,13 +290,13 @@ export default function Workspace() {
         <div className="flex-1 overflow-y-auto px-3.5 md:px-10 py-5 md:py-6">
           {messages.length === 0 ? (
             <div className="min-h-full flex flex-col items-center justify-center max-w-2xl mx-auto text-center py-4">
-              <div className="w-12 h-12 md:w-14 md:h-14 rounded-2xl bg-gradient-to-br from-purple-600 to-fuchsia-600 text-white flex items-center justify-center shadow-lg shadow-purple-500/25 mb-4 md:mb-5">
+              <div className="w-12 h-12 md:w-14 md:h-14 rounded-2xl bg-gradient-to-br from-purple-600 to-fuchsia-600 text-white flex items-center justify-center shadow-lg shadow-purple-600/30 mb-4 md:mb-5">
                 <Sparkles className="w-6 h-6 md:w-7 md:h-7" />
               </div>
-              <h2 className="text-xl md:text-2xl font-bold text-slate-900 tracking-tight mb-2">
+              <h2 className="text-xl md:text-2xl font-bold text-white tracking-tight mb-2">
                 Hello, {username}! How can I assist you?
               </h2>
-              <p className="text-xs md:text-sm text-slate-500 max-w-md mb-6 md:mb-8">
+              <p className="text-xs md:text-sm text-slate-400 max-w-md mb-6 md:mb-8">
                 {selectedDocObj
                   ? `Currently connected to "${selectedDocObj.title}" (${selectedDocObj.word_count} words). Choose a prompt card or type below.`
                   : "Select a document from Sources or upload a PDF to get source-grounded answers."}
@@ -308,16 +311,16 @@ export default function Workspace() {
                       key={card.title}
                       type="button"
                       onClick={() => submitQuestion(card.prompt)}
-                      className="p-3.5 md:p-4 rounded-2xl bg-white hover:bg-purple-50/40 border border-slate-200/80 hover:border-purple-300 shadow-xs hover:shadow-md hover:shadow-purple-950/5 transition cursor-pointer group flex items-start gap-3.5"
+                      className="p-3.5 md:p-4 rounded-2xl bg-[#13111C] hover:bg-[#191625] border border-white/10 hover:border-purple-500/40 shadow-md transition cursor-pointer group flex items-start gap-3.5"
                     >
                       <div className={`p-2.5 rounded-xl border shrink-0 ${card.color}`}>
                         <Icon className="w-4 h-4" />
                       </div>
                       <div>
-                        <div className="text-xs font-bold text-slate-900 group-hover:text-purple-700 transition">
+                        <div className="text-xs font-bold text-white group-hover:text-purple-300 transition">
                           {card.title}
                         </div>
-                        <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                        <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
                           {card.desc}
                         </p>
                       </div>
@@ -344,8 +347,8 @@ export default function Workspace() {
                   <div
                     className={`max-w-[88%] md:max-w-[82%] rounded-2xl px-4 md:px-5 py-3 md:py-3.5 text-sm leading-relaxed break-words ${
                       msg.role === "user"
-                        ? "bg-purple-600 text-white shadow-sm shadow-purple-600/20 rounded-br-sm"
-                        : "bg-white border border-slate-200/80 text-slate-800 shadow-xs prose prose-slate prose-sm max-w-none rounded-bl-sm"
+                        ? "bg-gradient-to-r from-purple-600 to-fuchsia-600 text-white shadow-md shadow-purple-700/25 rounded-br-sm"
+                        : "bg-[#13111C] border border-white/10 text-slate-200 shadow-md prose prose-invert prose-sm max-w-none rounded-bl-sm"
                     }`}
                   >
                     {msg.role === "user" ? (
@@ -353,7 +356,7 @@ export default function Workspace() {
                     ) : (
                       <>
                         <ReactMarkdown>{msg.content}</ReactMarkdown>
-                        <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                        <div className="mt-3 pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
                           <div className="flex gap-3">
                             {msg.prompt_tokens > 0 && (
                               <span>Prompt: {msg.prompt_tokens} tok</span>
@@ -365,12 +368,12 @@ export default function Workspace() {
                           <button
                             type="button"
                             onClick={() => copyMessage(msg.id, msg.content)}
-                            className="inline-flex items-center gap-1 text-slate-500 hover:text-purple-600 font-medium transition cursor-pointer"
+                            className="inline-flex items-center gap-1 text-slate-400 hover:text-purple-300 font-medium transition cursor-pointer"
                           >
                             {copiedId === msg.id ? (
                               <>
-                                <Check className="w-3.5 h-3.5 text-emerald-600" />
-                                <span className="text-emerald-600">Copied</span>
+                                <Check className="w-3.5 h-3.5 text-emerald-400" />
+                                <span className="text-emerald-400">Copied</span>
                               </>
                             ) : (
                               <>
@@ -392,10 +395,10 @@ export default function Workspace() {
                   <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-purple-600 to-fuchsia-600 text-white flex items-center justify-center shrink-0">
                     <Bot className="w-4 h-4" />
                   </div>
-                  <div className="bg-white border border-slate-200/80 rounded-2xl px-4 py-3 shadow-xs flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-purple-500 animate-bounce [animation-delay:-0.3s]" />
-                    <span className="w-2 h-2 rounded-full bg-purple-500 animate-bounce [animation-delay:-0.15s]" />
-                    <span className="w-2 h-2 rounded-full bg-purple-500 animate-bounce" />
+                  <div className="bg-[#13111C] border border-white/10 rounded-2xl px-4 py-3 shadow-xs flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-purple-400 animate-bounce [animation-delay:-0.3s]" />
+                    <span className="w-2 h-2 rounded-full bg-fuchsia-400 animate-bounce [animation-delay:-0.15s]" />
+                    <span className="w-2 h-2 rounded-full bg-purple-400 animate-bounce" />
                   </div>
                 </div>
               )}
@@ -406,11 +409,11 @@ export default function Workspace() {
         </div>
 
         {/* Rich Multi-Action Prompt Composer */}
-        <div className="px-3.5 md:px-10 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2 bg-gradient-to-t from-[#F8F9FC] via-[#F8F9FC] to-transparent">
+        <div className="px-3.5 md:px-10 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2 bg-gradient-to-t from-[#07060B] via-[#07060B] to-transparent">
           <form onSubmit={handleAsk} className="max-w-3xl mx-auto">
-            <div className="bg-white border border-slate-200/90 focus-within:border-purple-400 focus-within:ring-4 focus-within:ring-purple-500/10 rounded-2xl p-2 md:p-2.5 shadow-lg shadow-slate-200/50 transition">
+            <div className="bg-[#13111C] border border-white/15 focus-within:border-purple-400 focus-within:ring-4 focus-within:ring-purple-500/15 rounded-2xl p-2 md:p-2.5 shadow-2xl shadow-black/50 transition">
               {/* Top Context Pill Bar inside Composer */}
-              <div className="flex flex-wrap items-center justify-between gap-2 px-1.5 md:px-2 pb-2 mb-1.5 border-b border-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1.5 md:px-2 pb-2 mb-1.5 border-b border-white/10">
                 <div className="flex items-center gap-1.5 min-w-0 flex-1">
                   <span className="text-[11px] font-medium text-slate-400 shrink-0">
                     Source:
@@ -418,11 +421,13 @@ export default function Workspace() {
                   <select
                     value={selectedDocId}
                     onChange={(e) => setSelectedDocId(e.target.value)}
-                    className="bg-purple-50 text-purple-700 font-semibold text-xs md:text-[11px] rounded-lg px-2 py-1 border border-purple-200/60 focus:outline-none cursor-pointer truncate max-w-[200px] sm:max-w-xs"
+                    className="bg-purple-500/15 text-purple-200 font-semibold text-xs md:text-[11px] rounded-lg px-2 py-1 border border-purple-500/30 focus:outline-none cursor-pointer truncate max-w-[200px] sm:max-w-xs"
                   >
-                    <option value="">General AI (No File)</option>
+                    <option value="" className="bg-[#13111C] text-white">
+                      General AI (No File)
+                    </option>
                     {documents.map((doc) => (
-                      <option key={doc.id} value={doc.id}>
+                      <option key={doc.id} value={doc.id} className="bg-[#13111C] text-white">
                         {doc.title} ({doc.word_count} words)
                       </option>
                     ))}
@@ -432,7 +437,7 @@ export default function Workspace() {
                 <button
                   type="button"
                   onClick={() => setShowUpload(true)}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-purple-600 transition cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400 hover:text-purple-300 transition cursor-pointer shrink-0"
                 >
                   <Paperclip className="w-3.5 h-3.5" />
                   <span>Attach PDF / Note</span>
@@ -450,12 +455,12 @@ export default function Workspace() {
                       ? `Ask about ${selectedDocObj.title}...`
                       : "Type your message or attach a document..."
                   }
-                  className="flex-1 min-w-0 bg-transparent px-2 py-1.5 text-base md:text-sm text-slate-900 placeholder-slate-400 focus:outline-none"
+                  className="flex-1 min-w-0 bg-transparent px-2 py-1.5 text-base md:text-sm text-white placeholder-slate-500 focus:outline-none"
                 />
                 <button
                   type="submit"
                   disabled={sending || !question.trim()}
-                  className="px-3.5 md:px-4 py-2 bg-purple-600 hover:bg-purple-700 disabled:opacity-40 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-xs shadow-purple-600/20 transition cursor-pointer shrink-0"
+                  className="px-3.5 md:px-4 py-2 bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-sm shadow-purple-600/30 transition cursor-pointer shrink-0"
                 >
                   <span className="hidden sm:inline">Send</span>
                   <Send className="w-3.5 h-3.5" />
@@ -468,28 +473,28 @@ export default function Workspace() {
 
       {/* Right Knowledge Sources & Chat History Panel */}
       <aside
-        className={`fixed inset-y-0 right-0 z-40 w-80 max-w-[85vw] bg-white border-l border-slate-200/80 flex flex-col shrink-0 transition-transform duration-200 md:static md:translate-x-0 ${
-          mobileSourcesOpen ? "translate-x-0 shadow-2xl" : "translate-x-full"
+        className={`fixed inset-y-0 right-0 z-40 w-80 max-w-[85vw] bg-[#0B0A10] border-l border-white/10 flex flex-col shrink-0 transition-transform duration-200 md:static md:translate-x-0 ${
+          mobileSourcesOpen ? "translate-x-0 shadow-2xl shadow-black" : "translate-x-full"
         } ${!rightPanelOpen ? "md:hidden" : ""}`}
       >
         {/* Knowledge Base Header */}
-        <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+        <div className="p-4 border-b border-white/10 flex items-center justify-between">
           <div>
-            <h3 className="text-xs font-bold text-slate-900">Knowledge Sources</h3>
+            <h3 className="text-xs font-bold text-white">Knowledge Sources</h3>
             <p className="text-[11px] text-slate-400">{documents.length} indexed files</p>
           </div>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => setShowUpload(true)}
-              className="px-2.5 py-1.5 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
+              className="px-2.5 py-1.5 rounded-lg bg-purple-500/15 hover:bg-purple-500/25 border border-purple-500/30 text-purple-200 text-xs font-semibold flex items-center gap-1 transition cursor-pointer"
             >
               <Upload className="w-3.5 h-3.5" /> Add
             </button>
             <button
               type="button"
               onClick={() => setMobileSourcesOpen(false)}
-              className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 md:hidden cursor-pointer"
+              className="p-1.5 rounded-lg text-slate-400 hover:bg-white/10 hover:text-white md:hidden cursor-pointer"
               aria-label="Close Knowledge Sources"
             >
               <X className="w-4 h-4" />
@@ -509,8 +514,8 @@ export default function Workspace() {
                   title="Click to chat with this document"
                   className={`group flex items-center justify-between p-2.5 rounded-xl border text-xs cursor-pointer transition ${
                     isSelected
-                      ? "bg-purple-50/80 border-purple-200 text-purple-900"
-                      : "bg-slate-50/70 hover:bg-slate-100/80 border-slate-200/60 text-slate-700"
+                      ? "bg-purple-600/20 border-purple-500/40 text-purple-100"
+                      : "bg-white/[0.03] hover:bg-white/[0.06] border-white/10 text-slate-300"
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0 pr-2">
@@ -518,7 +523,7 @@ export default function Workspace() {
                       className={`p-2 rounded-lg shrink-0 ${
                         isSelected
                           ? "bg-purple-600 text-white"
-                          : "bg-white text-purple-600 border border-slate-200/70"
+                          : "bg-white/[0.06] text-purple-400 border border-white/10"
                       }`}
                     >
                       <FileText className="w-3.5 h-3.5" />
@@ -533,7 +538,7 @@ export default function Workspace() {
                   <button
                     type="button"
                     onClick={(e) => handleDeleteDoc(e, doc.id)}
-                    className="md:opacity-0 md:group-hover:opacity-100 text-slate-400 hover:text-rose-600 p-1 transition cursor-pointer"
+                    className="md:opacity-0 md:group-hover:opacity-100 text-slate-400 hover:text-rose-400 p-1 transition cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -545,7 +550,7 @@ export default function Workspace() {
           {/* Recent Chat Sessions */}
           <div>
             <div className="px-1.5 mb-2 flex items-center justify-between">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
                 Recent Chats ({sessions.length})
               </span>
             </div>
@@ -558,19 +563,19 @@ export default function Workspace() {
                     onClick={() => selectSession(sess.id)}
                     className={`group flex items-center justify-between px-3 py-2.5 rounded-xl text-xs cursor-pointer transition ${
                       isActive
-                        ? "bg-slate-900 text-white shadow-xs"
-                        : "text-slate-600 hover:bg-slate-100/80"
+                        ? "bg-purple-600/20 text-white border border-purple-500/35 shadow-xs"
+                        : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200"
                     }`}
                   >
                     <div className="flex items-center gap-2.5 truncate pr-2">
                       <MessageCircle
                         className={`w-3.5 h-3.5 shrink-0 ${
-                          isActive ? "text-purple-400" : "text-slate-400"
+                          isActive ? "text-fuchsia-400" : "text-slate-500"
                         }`}
                       />
                       <div className="truncate">
                         <div className="font-semibold truncate">{sess.title}</div>
-                        <div className="text-[10px] truncate text-slate-400">
+                        <div className="text-[10px] truncate text-slate-500">
                           {sess.document_title}
                         </div>
                       </div>
@@ -578,7 +583,7 @@ export default function Workspace() {
                     <button
                       type="button"
                       onClick={(e) => handleDeleteSession(e, sess.id)}
-                      className="md:opacity-0 md:group-hover:opacity-100 text-slate-400 hover:text-rose-500 p-1 transition cursor-pointer"
+                      className="md:opacity-0 md:group-hover:opacity-100 text-slate-400 hover:text-rose-400 p-1 transition cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -592,19 +597,19 @@ export default function Workspace() {
 
       {/* Document Upload Modal */}
       {showUpload && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-lg p-5 md:p-6 shadow-2xl max-h-[90dvh] overflow-y-auto">
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-[#13111C] border border-purple-500/30 rounded-3xl w-full max-w-lg p-5 md:p-6 shadow-2xl shadow-black max-h-[90dvh] overflow-y-auto">
             <div className="flex items-center justify-between mb-5">
               <div>
-                <h3 className="text-base font-bold text-slate-900">Upload Knowledge Source</h3>
-                <p className="text-xs text-slate-500">
+                <h3 className="text-base font-bold text-white">Upload Knowledge Source</h3>
+                <p className="text-xs text-slate-400">
                   Add a PDF, TXT, or Markdown file to query with Gemini.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowUpload(false)}
-                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -612,7 +617,7 @@ export default function Workspace() {
 
             <form onSubmit={handleUploadSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
                   Document Title (optional)
                 </label>
                 <input
@@ -620,15 +625,15 @@ export default function Workspace() {
                   value={uploadTitle}
                   onChange={(e) => setUploadTitle(e.target.value)}
                   placeholder="e.g., Product Roadmap 2026"
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-base md:text-sm text-slate-900 focus:bg-white focus:outline-none focus:border-purple-500"
+                  className="w-full bg-white/[0.05] border border-white/15 rounded-xl px-3.5 py-2.5 text-base md:text-sm text-white placeholder-slate-500 focus:bg-white/[0.08] focus:outline-none focus:border-purple-400"
                 />
               </div>
 
-              <label className="flex flex-col items-center justify-center border-2 border-dashed border-purple-200 hover:border-purple-400 rounded-2xl p-5 md:p-6 cursor-pointer bg-purple-50/40 transition">
-                <div className="w-10 h-10 rounded-xl bg-purple-100 text-purple-600 flex items-center justify-center mb-2">
+              <label className="flex flex-col items-center justify-center border-2 border-dashed border-purple-500/35 hover:border-purple-400 rounded-2xl p-5 md:p-6 cursor-pointer bg-purple-500/10 transition">
+                <div className="w-10 h-10 rounded-xl bg-purple-500/20 text-purple-300 flex items-center justify-center mb-2">
                   <Upload className="w-5 h-5" />
                 </div>
-                <span className="text-xs font-semibold text-slate-800 text-center">
+                <span className="text-xs font-semibold text-white text-center">
                   {uploadFile ? uploadFile.name : "Click to choose a PDF, TXT, or MD file"}
                 </span>
                 <span className="text-[11px] text-slate-400 mt-1">
@@ -643,11 +648,11 @@ export default function Workspace() {
               </label>
 
               <div className="relative flex py-1 items-center">
-                <div className="flex-grow border-t border-slate-200" />
-                <span className="flex-shrink mx-3 text-[10px] font-semibold text-slate-400 uppercase">
+                <div className="flex-grow border-t border-white/10" />
+                <span className="flex-shrink mx-3 text-[10px] font-semibold text-slate-500 uppercase">
                   or paste raw text
                 </span>
-                <div className="flex-grow border-t border-slate-200" />
+                <div className="flex-grow border-t border-white/10" />
               </div>
 
               <textarea
@@ -655,13 +660,13 @@ export default function Workspace() {
                 value={uploadText}
                 onChange={(e) => setUploadText(e.target.value)}
                 placeholder="Paste meeting notes, articles, or documentation..."
-                className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-base md:text-sm text-slate-900 focus:bg-white focus:outline-none focus:border-purple-500"
+                className="w-full bg-white/[0.05] border border-white/15 rounded-xl p-3.5 text-base md:text-sm text-white placeholder-slate-500 focus:bg-white/[0.08] focus:outline-none focus:border-purple-400"
               />
 
               <button
                 type="submit"
                 disabled={uploading || (!uploadFile && !uploadText.trim())}
-                className="w-full py-3 bg-purple-600 hover:bg-purple-700 disabled:opacity-40 text-white rounded-xl text-xs font-semibold shadow-md shadow-purple-600/20 cursor-pointer transition"
+                className="w-full py-3 bg-gradient-to-r from-purple-600 to-fuchsia-600 hover:from-purple-500 hover:to-fuchsia-500 disabled:opacity-40 text-white rounded-xl text-xs font-semibold shadow-md shadow-purple-700/30 cursor-pointer transition"
               >
                 {uploading ? "Extracting & Indexing..." : "Index Document & Start Chat"}
               </button>
