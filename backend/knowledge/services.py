@@ -77,7 +77,7 @@ def ask_document_assistant(doc_text: str, history: list, question: str, user_ima
     raise RuntimeError(f"Gemini API failed: {last_error}")
 
 def resolve_visual_prompt(history: list, raw_prompt: str) -> str:
-    """Resolves pronouns ('him', 'her', 'more of that') using recent chat context."""
+    """Resolves pronouns ('him', 'her', 'more of that') and fixes spelling typos via Gemini."""
     clean = re.sub(
         r"^(show me|show|find|search for|give me|get|display|fetch)?\s*(an?|some|other|more|another|different|the)?\s*(image|images|photo|photos|picture|pictures|pic|pics)\s*(of|for|about)?\s*",
         "",
@@ -85,19 +85,17 @@ def resolve_visual_prompt(history: list, raw_prompt: str) -> str:
         flags=re.IGNORECASE,
     ).strip()
 
-    if not history:
-        return clean or raw_prompt.strip()
-
     recent_turns = "\n".join(
         f"{m.role}: {m.content[:150]}" for m in history[-6:]
-    )
+    ) if history else "None"
+
     try:
         res = client.models.generate_content(
             model="gemini-2.5-flash",
             contents=(
                 f"Conversation history:\n{recent_turns}\n\n"
                 f"Latest image request: \"{raw_prompt}\"\n\n"
-                "Extract the exact, standalone search subject or image description (resolving any pronouns like 'him', 'her', 'it', or 'another one' from history, and fixing any spelling typos). "
+                "Extract the exact, standalone search subject or image description (resolving any pronouns like 'him', 'her', 'it', or 'another one' from history, and fixing any spelling typos such as 'ganndhi' -> 'Gandhi'). "
                 "Return ONLY the clean search phrase (2 to 8 words), nothing else."
             ),
         )
@@ -128,7 +126,7 @@ def generate_ai_image(prompt: str, history: list = None) -> str:
     raise ValueError("Gemini did not return an image for this prompt.")
 
 def search_web_image(query: str, history: list = None) -> dict:
-    """Context-aware web image search that resolves pronouns and skips already-shown URLs."""
+    """Context-aware web image search that resolves pronouns/typos and skips already-shown URLs."""
     history = history or []
     clean_query = resolve_visual_prompt(history, query)
     seen_urls = {m.image_url for m in history if getattr(m, "image_url", None)}
