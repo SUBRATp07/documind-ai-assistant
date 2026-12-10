@@ -76,11 +76,45 @@ def ask_document_assistant(doc_text: str, history: list, question: str, user_ima
 
     raise RuntimeError(f"Gemini API failed: {last_error}")
 
-def generate_ai_image(prompt: str) -> str:
+def resolve_visual_prompt(history: list, raw_prompt: str) -> str:
+    """Resolves pronouns ('him', 'her', 'more of that') using recent chat context."""
+    clean = re.sub(
+        r"^(show me|show|find|search for|give me|get|display|fetch)?\s*(an?|some|other|more|another|different|the)?\s*(image|images|photo|photos|picture|pictures|pic|pics)\s*(of|for|about)?\s*",
+        "",
+        raw_prompt.strip(),
+        flags=re.IGNORECASE,
+    ).strip()
+
+    if not history:
+        return clean or raw_prompt.strip()
+
+    recent_turns = "\n".join(
+        f"{m.role}: {m.content[:150]}" for m in history[-6:]
+    )
+    try:
+        res = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=(
+                f"Conversation history:\n{recent_turns}\n\n"
+                f"Latest image request: \"{raw_prompt}\"\n\n"
+                "Extract the exact, standalone search subject or image description (resolving any pronouns like 'him', 'her', 'it', or 'another one' from history, and fixing any spelling typos). "
+                "Return ONLY the clean search phrase (2 to 8 words), nothing else."
+            ),
+        )
+        resolved = (res.text or "").strip().strip('"').strip("'")
+        if resolved:
+            return resolved
+    except Exception:
+        pass
+
+    return clean or raw_prompt.strip()
+
+def generate_ai_image(prompt: str, history: list = None) -> str:
     """Generates an image via Gemini and returns a Base64 data URI."""
+    resolved_prompt = resolve_visual_prompt(history or [], prompt)
     response = client.models.generate_content(
         model="gemini-2.5-flash-image",
-        contents=prompt,
+        contents=resolved_prompt,
         config=types.GenerateContentConfig(
             response_modalities=["IMAGE"],
             image_config=types.ImageConfig(aspect_ratio="16:9"),
@@ -93,41 +127,34 @@ def generate_ai_image(prompt: str) -> str:
             return f"data:{mime};base64,{b64}"
     raise ValueError("Gemini did not return an image for this prompt.")
 
-def _clean_image_query(raw_query: str) -> str:
-    """Strips conversational filler so search APIs get clean keywords."""
-    cleaned = re.sub(
-        r"^(show me|find|search for|give me|get|display|fetch)?\s*(an?|some|the)?\s*(image|images|photo|photos|picture|pictures|pic|pics)\s*(of|for|about)?\s*",
-        "",
-        raw_query.strip(),
-        flags=re.IGNORECASE,
-    )
-    return cleaned.strip() or raw_query.strip()
+def search_web_image(query: str, history: list = None) -> dict:
+    """Context-aware web image search that resolves pronouns and skips already-shown URLs."""
+    history = history or []
+    clean_query = resolve_visual_prompt(history, query)
+    seen_urls = {m.image_url for m in history if getattr(m, "image_url", None)}
 
-def search_web_image(query: str) -> dict:
-    """Searches Unsplash, Wikipedia PageImages, and Wikimedia Commons for a matching image."""
-    clean_query = _clean_image_query(query)
-
-    # 1. Unsplash API (if configured in Render Environment Variables)
+    # 1. Unsplash API (returns up to 10 results so follow-ups pick fresh unseen photos)
     unsplash_key = os.environ.get("UNSPLASH_CLIENT_ID")
     if unsplash_key:
         try:
             res = requests.get(
                 "https://api.unsplash.com/search/photos",
-                params={"query": clean_query, "per_page": 1, "client_id": unsplash_key},
+                params={"query": clean_query, "per_page": 10, "client_id": unsplash_key},
                 timeout=10,
             )
             if res.status_code == 200:
-                results = res.json().get("results", [])
-                if results:
-                    photo = results[0]
-                    return {
-                        "url": photo["urls"]["regular"],
-                        "credit": f"Photo by {photo['user']['name']} on Unsplash",
-                    }
+                for photo in res.json().get("results", []):
+                    url = photo["urls"]["regular"]
+                    if url not in seen_urls:
+                        return {
+                            "url": url,
+                            "resolved_subject": clean_query,
+                            "credit": f"Photo by {photo['user']['name']} on Unsplash",
+                        }
         except Exception:
             pass
 
-    # 2. English Wikipedia PageImages API (fast, accurate portraits & topic thumbnails, low rate-limit footprint)
+    # 2. English Wikipedia PageImages API (great for the primary portrait/topic image)
     try:
         wp_res = requests.get(
             "https://en.wikipedia.org/w/api.php",
@@ -135,7 +162,7 @@ def search_web_image(query: str) -> dict:
                 "action": "query",
                 "generator": "search",
                 "gsrsearch": clean_query,
-                "gsrlimit": 3,
+                "gsrlimit": 5,
                 "prop": "pageimages",
                 "pithumbsize": 1000,
                 "format": "json",
@@ -145,19 +172,19 @@ def search_web_image(query: str) -> dict:
         )
         if wp_res.status_code == 200:
             pages = wp_res.json().get("query", {}).get("pages", {})
-            # Sort by search index so the top Wikipedia article is picked first
             sorted_pages = sorted(pages.values(), key=lambda p: p.get("index", 999))
             for page in sorted_pages:
                 thumb = page.get("thumbnail", {}).get("source")
-                if thumb:
+                if thumb and thumb not in seen_urls:
                     return {
                         "url": thumb,
+                        "resolved_subject": clean_query,
                         "credit": f"Wikipedia · {page.get('title', clean_query)}",
                     }
     except Exception:
         pass
 
-    # 3. Wikimedia Commons fallback
+    # 3. Wikimedia Commons Search (returns up to 10 distinct photos so "other images" works!)
     try:
         wiki_res = requests.get(
             "https://commons.wikimedia.org/w/api.php",
@@ -166,7 +193,7 @@ def search_web_image(query: str) -> dict:
                 "generator": "search",
                 "gsrsearch": f"filetype:bitmap {clean_query}",
                 "gsrnamespace": 6,
-                "gsrlimit": 1,
+                "gsrlimit": 10,
                 "prop": "imageinfo",
                 "iiprop": "url",
                 "iiurlwidth": 1024,
@@ -177,17 +204,19 @@ def search_web_image(query: str) -> dict:
         )
         if wiki_res.status_code == 200:
             pages = wiki_res.json().get("query", {}).get("pages", {})
-            for page in pages.values():
+            sorted_pages = sorted(pages.values(), key=lambda p: p.get("index", 999))
+            for page in sorted_pages:
                 info = page.get("imageinfo", [{}])[0]
                 img_url = info.get("thumburl") or info.get("url")
-                if img_url:
+                if img_url and img_url not in seen_urls:
                     return {
                         "url": img_url,
+                        "resolved_subject": clean_query,
                         "credit": f"Wikimedia Commons · {page.get('title', '').replace('File:', '')}",
                     }
     except Exception:
         pass
 
     raise ValueError(
-        f"Could not fetch a web image for '{clean_query}'. Try 'Create Image' mode to generate one with AI."
+        f"No additional web images found for '{clean_query}'. Try 'Create Image' mode to generate a custom visual!"
     )

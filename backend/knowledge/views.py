@@ -119,9 +119,11 @@ class AskQuestionView(APIView):
             session.title = display_question[:45]
             session.save()
 
+        history = list(session.messages.exclude(id=user_msg.id).order_by("created_at"))
+
         try:
             if mode == "generate_image":
-                img_data_uri = generate_ai_image(display_question)
+                img_data_uri = generate_ai_image(display_question, history=history)
                 assistant_msg = Message.objects.create(
                     session=session,
                     role="assistant",
@@ -130,17 +132,17 @@ class AskQuestionView(APIView):
                     image_source="gemini",
                 )
             elif mode == "search_image":
-                web_img = search_web_image(display_question)
+                web_img = search_web_image(display_question, history=history)
+                subject = web_img.get("resolved_subject", display_question)
                 assistant_msg = Message.objects.create(
                     session=session,
                     role="assistant",
-                    content=f"Web image match for **{display_question}** · _{web_img['credit']}_",
+                    content=f"Web image match for **{subject}** · _{web_img['credit']}_",
                     image_url=web_img["url"],
                     image_source="web",
                 )
             else:
                 doc_text = session.document.extracted_text if session.document else ""
-                history = list(session.messages.exclude(id=user_msg.id).order_by("created_at"))
                 ai_result = ask_document_assistant(
                     doc_text, history, display_question, user_image=user_image
                 )
