@@ -9,7 +9,16 @@ class DocumentSerializer(serializers.ModelSerializer):
 class MessageSerializer(serializers.ModelSerializer):
     class Meta:
         model = Message
-        fields = ("id", "role", "content", "prompt_tokens", "completion_tokens", "created_at")
+        fields = (
+            "id",
+            "role",
+            "content",
+            "image_url",
+            "image_source",
+            "prompt_tokens",
+            "completion_tokens",
+            "created_at",
+        )
 
 class ChatSessionSerializer(serializers.ModelSerializer):
     document_title = serializers.CharField(source="document.title", read_only=True, default="General Chat")

@@ -15,7 +15,12 @@ from .serializers import (
     ChatSessionDetailSerializer,
     MessageSerializer,
 )
-from .services import extract_text_from_pdf, ask_document_assistant
+from .services import (
+    extract_text_from_pdf,
+    ask_document_assistant,
+    generate_ai_image,
+    search_web_image,
+)
 
 class DocumentListCreateView(generics.ListCreateAPIView):
     serializer_class = DocumentSerializer
@@ -92,30 +97,62 @@ class AskQuestionView(APIView):
     def post(self, request, pk):
         session = get_object_or_404(ChatSession, id=pk, user=request.user)
         question = request.data.get("question", "").strip()
-        if not question:
-            return Response({"error": "Question is required."}, status=status.HTTP_400_BAD_REQUEST)
+        mode = request.data.get("mode", "chat")  # "chat" | "generate_image" | "search_image"
+        user_image = request.data.get("user_image", "").strip()
 
-        user_msg = Message.objects.create(session=session, role="user", content=question)
+        if not question and not user_image:
+            return Response(
+                {"error": "Question or image is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        display_question = question or "Analyze this uploaded image"
+        user_msg = Message.objects.create(
+            session=session,
+            role="user",
+            content=display_question,
+            image_url=user_image or None,
+            image_source="upload" if user_image else "",
+        )
 
         if session.messages.count() == 1 and session.title == "New Conversation":
-            session.title = question[:45]
+            session.title = display_question[:45]
             session.save()
 
-        doc_text = session.document.extracted_text if session.document else ""
-        history = list(session.messages.exclude(id=user_msg.id).order_by("created_at"))
-
         try:
-            ai_result = ask_document_assistant(doc_text, history, question)
+            if mode == "generate_image":
+                img_data_uri = generate_ai_image(display_question)
+                assistant_msg = Message.objects.create(
+                    session=session,
+                    role="assistant",
+                    content=f"Generated AI visual for **{display_question}**",
+                    image_url=img_data_uri,
+                    image_source="gemini",
+                )
+            elif mode == "search_image":
+                web_img = search_web_image(display_question)
+                assistant_msg = Message.objects.create(
+                    session=session,
+                    role="assistant",
+                    content=f"Web image match for **{display_question}** · _{web_img['credit']}_",
+                    image_url=web_img["url"],
+                    image_source="web",
+                )
+            else:
+                doc_text = session.document.extracted_text if session.document else ""
+                history = list(session.messages.exclude(id=user_msg.id).order_by("created_at"))
+                ai_result = ask_document_assistant(
+                    doc_text, history, display_question, user_image=user_image
+                )
+                assistant_msg = Message.objects.create(
+                    session=session,
+                    role="assistant",
+                    content=ai_result["answer"],
+                    prompt_tokens=ai_result["prompt_tokens"],
+                    completion_tokens=ai_result["completion_tokens"],
+                )
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_502_BAD_GATEWAY)
-
-        assistant_msg = Message.objects.create(
-            session=session,
-            role="assistant",
-            content=ai_result["answer"],
-            prompt_tokens=ai_result["prompt_tokens"],
-            completion_tokens=ai_result["completion_tokens"],
-        )
 
         return Response(
             {

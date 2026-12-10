@@ -1,76 +1,137 @@
+import base64
 import os
-import time
+import requests
 from pypdf import PdfReader
-from pypdf.errors import PdfReadError
 from google import genai
 from google.genai import types
 
-FALLBACK_MODELS = [
-    "gemini-3.5-flash-lite",
-    "gemini-3.6-flash",
-    "gemini-3.1-flash-lite",
-    "gemini-3.7-flash",
-]
+client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 
-def extract_text_from_pdf(file_obj) -> str:
-    try:
-        reader = PdfReader(file_obj)
-        if reader.is_encrypted:
-            raise ValueError("Password-protected PDFs are not supported. Please unlock the PDF first.")
-        pages_text = []
-        for page in reader.pages:
-            text = page.extract_text()
-            if text:
-                pages_text.append(text)
-        return "\n\n".join(pages_text).strip()
-    except PdfReadError:
-        raise ValueError("Invalid or corrupted PDF file.")
+def extract_text_from_pdf(uploaded_file) -> str:
+    """Extracts readable text from an uploaded PDF file."""
+    reader = PdfReader(uploaded_file)
+    pages_text = []
+    for page in reader.pages:
+        text = page.extract_text()
+        if text:
+            pages_text.append(text)
+    return "\n\n".join(pages_text).strip()
 
-def ask_document_assistant(document_text: str, chat_history: list, user_question: str) -> dict:
-    api_key = os.getenv("GEMINI_API_KEY")
-    if not api_key:
-        raise ValueError("GEMINI_API_KEY is not configured in environment variables.")
-
-    client = genai.Client(
-        api_key=api_key,
-        http_options={"timeout": 15000},
-    )
-    context_block = document_text[:25000] if document_text else "No document attached."
-
-    system_prompt = (
-        "You are an enterprise knowledge assistant. Answer the user's question "
-        "based on the provided document context. If the answer is not in the document, "
-        "state that clearly and offer helpful context if appropriate.\n\n"
-        f"--- DOCUMENT CONTEXT ---\n{context_block}"
+def ask_document_assistant(doc_text: str, history: list, question: str, user_image: str = "") -> dict:
+    """Answers document/general questions with multi-model Gemini Flash fallback and optional user image."""
+    system_instruction = (
+        "You are DocuMind AI, an enterprise knowledge assistant. "
+        "Provide clear, accurate, well-structured answers in Markdown. "
+        "When document context is provided, ground your answer strictly in that context."
     )
 
     contents = []
-    for msg in chat_history[-6:]:
-        role = "user" if msg.role == "user" else "model"
+    for msg in history[-10:]:
+        role = "model" if msg.role == "assistant" else "user"
         contents.append(types.Content(role=role, parts=[types.Part.from_text(text=msg.content)]))
 
-    contents.append(types.Content(role="user", parts=[types.Part.from_text(text=user_question)]))
+    user_parts = []
+    if doc_text:
+        user_parts.append(
+            types.Part.from_text(
+                text=f"Reference Document Content:\n\"\"\"\n{doc_text[:30000]}\n\"\"\"\n\nUser Question: {question}"
+            )
+        )
+    else:
+        user_parts.append(types.Part.from_text(text=question))
 
+    # Attach uploaded image if user sent one in chat
+    if user_image and user_image.startswith("data:") and ";base64," in user_image:
+        header, b64_data = user_image.split(";base64,", 1)
+        mime_type = header.replace("data:", "") or "image/png"
+        user_parts.append(
+            types.Part.from_bytes(data=base64.b64decode(b64_data), mime_type=mime_type)
+        )
+
+    contents.append(types.Content(role="user", parts=user_parts))
+
+    models_to_try = ["gemini-2.5-flash", "gemini-2.0-flash"]
     last_error = None
-    for model_name in FALLBACK_MODELS:
+    for model_name in models_to_try:
         try:
             response = client.models.generate_content(
                 model=model_name,
                 contents=contents,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_prompt,
-                    temperature=0.3,
-                ),
+                config=types.GenerateContentConfig(system_instruction=system_instruction),
             )
-            usage = response.usage_metadata
+            usage = getattr(response, "usage_metadata", None)
+            prompt_tokens = getattr(usage, "prompt_token_count", 0) or 0
+            completion_tokens = getattr(usage, "candidates_token_count", 0) or 0
             return {
                 "answer": response.text or "No response generated.",
-                "prompt_tokens": getattr(usage, "prompt_token_count", 0) or 0,
-                "completion_tokens": getattr(usage, "candidates_token_count", 0) or 0,
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
             }
         except Exception as e:
             last_error = e
-            time.sleep(0.2)
-            continue
 
-    raise last_error
+    raise RuntimeError(f"Gemini API failed: {last_error}")
+
+def generate_ai_image(prompt: str) -> str:
+    """Generates an image via Gemini and returns a Base64 data URI."""
+    response = client.models.generate_content(
+        model="gemini-2.5-flash-image",
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            response_modalities=["IMAGE"],
+            image_config=types.ImageConfig(aspect_ratio="16:9"),
+        ),
+    )
+    for part in response.parts:
+        if part.inline_data:
+            b64 = base64.b64encode(part.inline_data.data).decode("utf-8")
+            mime = part.inline_data.mime_type or "image/png"
+            return f"data:{mime};base64,{b64}"
+    raise ValueError("Gemini did not return an image for this prompt.")
+
+def search_web_image(query: str) -> dict:
+    """Searches Unsplash (or Wikimedia Commons fallback) for a matching image."""
+    unsplash_key = os.environ.get("UNSPLASH_CLIENT_ID")
+    if unsplash_key:
+        res = requests.get(
+            "https://api.unsplash.com/search/photos",
+            params={"query": query, "per_page": 1, "client_id": unsplash_key},
+            timeout=10,
+        )
+        res.raise_for_status()
+        results = res.json().get("results", [])
+        if results:
+            photo = results[0]
+            return {
+                "url": photo["urls"]["regular"],
+                "credit": f"Photo by {photo['user']['name']} on Unsplash",
+            }
+
+    wiki_res = requests.get(
+        "https://commons.wikimedia.org/w/api.php",
+        params={
+            "action": "query",
+            "generator": "search",
+            "gsrsearch": f"filetype:bitmap {query}",
+            "gsrnamespace": 6,
+            "gsrlimit": 1,
+            "prop": "imageinfo",
+            "iiprop": "url",
+            "iiurlwidth": 1024,
+            "format": "json",
+        },
+        headers={"User-Agent": "DocuMindAIStudio/1.0"},
+        timeout=10,
+    )
+    wiki_res.raise_for_status()
+    pages = wiki_res.json().get("query", {}).get("pages", {})
+    for page in pages.values():
+        info = page.get("imageinfo", [{}])[0]
+        img_url = info.get("thumburl") or info.get("url")
+        if img_url:
+            return {
+                "url": img_url,
+                "credit": f"Source: {page.get('title', 'Wikimedia Commons').replace('File:', '')}",
+            }
+
+    raise ValueError(f"No web images found for '{query}'.")

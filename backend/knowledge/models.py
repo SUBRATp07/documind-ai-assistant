@@ -31,6 +31,8 @@ class Message(models.Model):
     session = models.ForeignKey(ChatSession, on_delete=models.CASCADE, related_name="messages")
     role = models.CharField(max_length=15, choices=ROLE_CHOICES)
     content = models.TextField()
+    image_url = models.TextField(blank=True, null=True)
+    image_source = models.CharField(max_length=50, blank=True, default="")
     prompt_tokens = models.IntegerField(default=0)
     completion_tokens = models.IntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
