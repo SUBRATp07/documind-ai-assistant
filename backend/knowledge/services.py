@@ -54,7 +54,7 @@ def ask_document_assistant(doc_text: str, history: list, question: str, user_ima
 
     contents.append(types.Content(role="user", parts=user_parts))
 
-    models_to_try = ["gemini-2.5-flash", "gemini-2.0-flash"]
+    models_to_try = ["gemini-3.8-flash", "gemini-2.5-flash"]
     last_error = None
     for model_name in models_to_try:
         try:
@@ -89,21 +89,22 @@ def resolve_visual_prompt(history: list, raw_prompt: str) -> str:
         f"{m.role}: {m.content[:150]}" for m in history[-6:]
     ) if history else "None"
 
-    try:
-        res = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=(
-                f"Conversation history:\n{recent_turns}\n\n"
-                f"Latest image request: \"{raw_prompt}\"\n\n"
-                "Extract the exact, standalone search subject or image description (resolving any pronouns like 'him', 'her', 'it', or 'another one' from history, and fixing any spelling typos such as 'ganndhi' -> 'Gandhi'). "
-                "Return ONLY the clean search phrase (2 to 8 words), nothing else."
-            ),
-        )
-        resolved = (res.text or "").strip().strip('"').strip("'")
-        if resolved:
-            return resolved
-    except Exception:
-        pass
+    for model_name in ["gemini-3.8-flash", "gemini-2.5-flash"]:
+        try:
+            res = client.models.generate_content(
+                model=model_name,
+                contents=(
+                    f"Conversation history:\n{recent_turns}\n\n"
+                    f"Latest image request: \"{raw_prompt}\"\n\n"
+                    "Extract the exact, standalone search subject or image description (resolving any pronouns like 'him', 'her', 'it', or 'another one' from history, and fixing any spelling typos such as 'ganndhi' -> 'Gandhi'). "
+                    "Return ONLY the clean search phrase (2 to 8 words), nothing else."
+                ),
+            )
+            resolved = (res.text or "").strip().strip('"').strip("'")
+            if resolved:
+                return resolved
+        except Exception:
+            continue
 
     return clean or raw_prompt.strip()
 
