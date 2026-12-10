@@ -1,6 +1,7 @@
 import base64
 import os
 import re
+from urllib.parse import quote
 import requests
 from pypdf import PdfReader
 from google import genai
@@ -9,7 +10,7 @@ from google.genai import types
 client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 
 HEADERS = {
-    "User-Agent": "DocuMindAIStudio/1.0 (https://documind-ai-assistant-roan.vercel.app; contact@documind.local)"
+    "User-Agent": "SubratAIStudio/1.0 (https://documind-ai-assistant-roan.vercel.app; contact@subratai.local)"
 }
 
 def extract_text_from_pdf(uploaded_file) -> str:
@@ -23,9 +24,9 @@ def extract_text_from_pdf(uploaded_file) -> str:
     return "\n\n".join(pages_text).strip()
 
 def ask_document_assistant(doc_text: str, history: list, question: str, user_image: str = "") -> dict:
-    """Answers document/general questions with multi-model Gemini Flash fallback and optional user image."""
+    """Answers document/general questions as Subrat AI with multi-model fallback and optional user image."""
     system_instruction = (
-        "You are DocuMind AI, an enterprise knowledge assistant. "
+        "You are Subrat AI, an intelligent multimodal knowledge assistant created by Subrat. "
         "Provide clear, accurate, well-structured answers in Markdown. "
         "When document context is provided, ground your answer strictly in that context."
     )
@@ -54,8 +55,8 @@ def ask_document_assistant(doc_text: str, history: list, question: str, user_ima
 
     contents.append(types.Content(role="user", parts=user_parts))
 
-    models_to_try = ["gemini-3.8-flash", "gemini-2.5-flash"]
-    last_error = None
+    models_to_try = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+    errors = []
     for model_name in models_to_try:
         try:
             response = client.models.generate_content(
@@ -72,14 +73,14 @@ def ask_document_assistant(doc_text: str, history: list, question: str, user_ima
                 "completion_tokens": completion_tokens,
             }
         except Exception as e:
-            last_error = e
+            errors.append(f"{model_name}: {e}")
 
-    raise RuntimeError(f"Gemini API failed: {last_error}")
+    raise RuntimeError(" | ".join(errors))
 
 def resolve_visual_prompt(history: list, raw_prompt: str) -> str:
-    """Resolves pronouns ('him', 'her', 'more of that') and fixes spelling typos via Gemini."""
+    """Resolves pronouns ('him', 'her', 'more of that') and fixes spelling typos."""
     clean = re.sub(
-        r"^(show me|show|find|search for|give me|get|display|fetch)?\s*(an?|some|other|more|another|different|the)?\s*(image|images|photo|photos|picture|pictures|pic|pics)\s*(of|for|about)?\s*",
+        r"^(show me|show|find|search for|give me|get|display|fetch|create|generate)?\s*(an?|some|other|more|another|different|the)?\s*(image|images|photo|photos|picture|pictures|pic|pics)\s*(of|for|about)?\s*",
         "",
         raw_prompt.strip(),
         flags=re.IGNORECASE,
@@ -89,15 +90,15 @@ def resolve_visual_prompt(history: list, raw_prompt: str) -> str:
         f"{m.role}: {m.content[:150]}" for m in history[-6:]
     ) if history else "None"
 
-    for model_name in ["gemini-3.8-flash", "gemini-2.5-flash"]:
+    for model_name in ["gemini-3.8-flash", "gemini-3.5-flash-lite"]:
         try:
             res = client.models.generate_content(
                 model=model_name,
                 contents=(
                     f"Conversation history:\n{recent_turns}\n\n"
                     f"Latest image request: \"{raw_prompt}\"\n\n"
-                    "Extract the exact, standalone search subject or image description (resolving any pronouns like 'him', 'her', 'it', or 'another one' from history, and fixing any spelling typos such as 'ganndhi' -> 'Gandhi'). "
-                    "Return ONLY the clean search phrase (2 to 8 words), nothing else."
+                    "Extract the exact, standalone search subject or image description (resolving any pronouns like 'him', 'her', 'it', or 'another one' from history, and fixing any spelling typos such as 'ganndhi' -> 'Gandhi' or 'throughing' -> 'throwing'). "
+                    "Return ONLY the clean phrase (2 to 12 words), nothing else."
                 ),
             )
             resolved = (res.text or "").strip().strip('"').strip("'")
@@ -109,22 +110,62 @@ def resolve_visual_prompt(history: list, raw_prompt: str) -> str:
     return clean or raw_prompt.strip()
 
 def generate_ai_image(prompt: str, history: list = None) -> str:
-    """Generates an image via Gemini and returns a Base64 data URI."""
+    """Generates an image for Subrat AI using Gemini (if billed) with automatic free-tier fallbacks."""
     resolved_prompt = resolve_visual_prompt(history or [], prompt)
-    response = client.models.generate_content(
-        model="gemini-2.5-flash-image",
-        contents=resolved_prompt,
-        config=types.GenerateContentConfig(
-            response_modalities=["IMAGE"],
-            image_config=types.ImageConfig(aspect_ratio="16:9"),
-        ),
+
+    # 1. Try Gemini native image model (works when billing is enabled on the API key)
+    try:
+        response = client.models.generate_content(
+            model="gemini-3.1-flash-lite-image",
+            contents=resolved_prompt,
+            config=types.GenerateContentConfig(
+                response_modalities=["IMAGE"],
+                image_config=types.ImageConfig(aspect_ratio="16:9"),
+            ),
+        )
+        for part in response.parts:
+            if part.inline_data:
+                b64 = base64.b64encode(part.inline_data.data).decode("utf-8")
+                mime = part.inline_data.mime_type or "image/png"
+                return f"data:{mime};base64,{b64}"
+    except Exception:
+        pass
+
+    # 2. Optional Hugging Face Free Inference API (if HF_TOKEN is set on Render)
+    hf_token = os.environ.get("HF_TOKEN")
+    if hf_token:
+        try:
+            hf_res = requests.post(
+                "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell",
+                headers={"Authorization": f"Bearer {hf_token}"},
+                json={"inputs": resolved_prompt},
+                timeout=30,
+            )
+            if hf_res.status_code == 200 and hf_res.headers.get("content-type", "").startswith("image/"):
+                b64 = base64.b64encode(hf_res.content).decode("utf-8")
+                return f"data:{hf_res.headers['content-type']};base64,{b64}"
+        except Exception:
+            pass
+
+    # 3. Pollinations.ai Flux fallback (supports optional POLLINATIONS_API_KEY)
+    encoded_prompt = quote(resolved_prompt)
+    poll_headers = dict(HEADERS)
+    poll_key = os.environ.get("POLLINATIONS_API_KEY")
+    if poll_key:
+        poll_headers["Authorization"] = f"Bearer {poll_key}"
+        poll_url = f"https://gen.pollinations.ai/image/{encoded_prompt}?width=1024&height=576&nologo=true&model=flux"
+    else:
+        poll_url = f"https://image.pollinations.ai/prompt/{encoded_prompt}?width=1024&height=576&nologo=true&model=flux"
+
+    img_res = requests.get(poll_url, headers=poll_headers, timeout=45)
+    if img_res.status_code == 200 and img_res.headers.get("content-type", "").startswith("image/"):
+        b64 = base64.b64encode(img_res.content).decode("utf-8")
+        mime = img_res.headers.get("content-type", "image/jpeg").split(";")[0]
+        return f"data:{mime};base64,{b64}"
+
+    raise ValueError(
+        "Image generation quota is exhausted or busy right now. Add an HF_TOKEN or POLLINATIONS_API_KEY in Render Environment Variables for unlimited free generations."
     )
-    for part in response.parts:
-        if part.inline_data:
-            b64 = base64.b64encode(part.inline_data.data).decode("utf-8")
-            mime = part.inline_data.mime_type or "image/png"
-            return f"data:{mime};base64,{b64}"
-    raise ValueError("Gemini did not return an image for this prompt.")
 
 def search_web_image(query: str, history: list = None) -> dict:
     """Context-aware web image search that resolves pronouns/typos and skips already-shown URLs."""
@@ -153,7 +194,7 @@ def search_web_image(query: str, history: list = None) -> dict:
         except Exception:
             pass
 
-    # 2. English Wikipedia PageImages API (great for the primary portrait/topic image)
+    # 2. English Wikipedia PageImages API
     try:
         wp_res = requests.get(
             "https://en.wikipedia.org/w/api.php",
@@ -183,7 +224,7 @@ def search_web_image(query: str, history: list = None) -> dict:
     except Exception:
         pass
 
-    # 3. Wikimedia Commons Search (returns up to 10 distinct photos so "other images" works!)
+    # 3. Wikimedia Commons Search (returns up to 10 distinct photos so "other images" works)
     try:
         wiki_res = requests.get(
             "https://commons.wikimedia.org/w/api.php",

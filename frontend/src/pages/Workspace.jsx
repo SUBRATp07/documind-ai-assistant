@@ -36,7 +36,7 @@ const FEATURE_CARDS = [
   },
   {
     title: "Generate AI Visual",
-    desc: "Create custom illustrations, diagrams, or concept art via Gemini",
+    desc: "Create custom illustrations, diagrams, or concept art with Subrat AI",
     prompt: "A futuristic dark obsidian AI data center with glowing purple neural nodes",
     mode: "generate_image",
     icon: Wand2,
@@ -275,7 +275,7 @@ export default function Workspace() {
             </h1>
             <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-purple-500/15 text-purple-300 border border-purple-500/30 shrink-0">
               <Sparkles className="w-3 h-3 text-fuchsia-400" />
-              Multimodal Studio
+              Subrat Studio
             </span>
           </div>
 
@@ -326,8 +326,8 @@ export default function Workspace() {
               </h2>
               <p className="text-xs md:text-sm text-slate-400 max-w-md mb-6 md:mb-8">
                 {selectedDocObj
-                  ? `Connected to "${selectedDocObj.title}". Query your file, generate AI visuals, or search web images below.`
-                  : "Query documents, generate AI visuals with Gemini, search web images, or upload photos directly in chat."}
+                  ? `Connected to "${selectedDocObj.title}". Query your file, generate visuals with Subrat AI, or search web images below.`
+                  : "Query documents, generate visuals with Subrat AI, search web images, or upload photos directly in chat."}
               </p>
 
               {/* 2x2 Feature Prompt Cards */}
@@ -385,18 +385,19 @@ export default function Workspace() {
                         <img
                           src={msg.image_url}
                           alt={msg.content || "Workspace visual"}
+                          onLoad={() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" })}
                           className="w-full max-h-96 object-contain mx-auto"
                         />
                         <div className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/70 text-[10px] font-semibold uppercase tracking-wider text-purple-200 backdrop-blur-md">
-                          {msg.image_source === "gemini"
-                            ? "AI Generated"
+                          {msg.image_source === "subrat" || msg.image_source === "gemini"
+                            ? "Created by Subrat"
                             : msg.image_source === "web"
                             ? "Web Image"
                             : "Uploaded"}
                         </div>
                         <a
                           href={msg.image_url}
-                          download={`documind-${msg.id}.png`}
+                          download={`subrat-ai-${msg.id}.png`}
                           target="_blank"
                           rel="noreferrer"
                           className="absolute bottom-2.5 right-2.5 px-2.5 py-1.5 rounded-lg bg-black/75 hover:bg-purple-600 text-white text-[11px] font-semibold flex items-center gap-1 backdrop-blur-md opacity-0 group-hover:opacity-100 transition no-underline"
@@ -456,10 +457,10 @@ export default function Workspace() {
                     <span className="w-2 h-2 rounded-full bg-purple-400 animate-bounce" />
                     <span className="ml-1">
                       {mode === "generate_image"
-                        ? "Generating visual..."
+                        ? "Subrat is generating visual..."
                         : mode === "search_image"
-                        ? "Searching web images..."
-                        : "Thinking..."}
+                        ? "Subrat is searching web images..."
+                        : "Subrat is thinking..."}
                     </span>
                   </div>
                 </div>
@@ -592,12 +593,12 @@ export default function Workspace() {
                   onChange={(e) => setQuestion(e.target.value)}
                   placeholder={
                     mode === "generate_image"
-                      ? "Describe the image you want Gemini to generate..."
+                      ? "Describe the image you want Subrat to generate..."
                       : mode === "search_image"
                       ? "Search web images (e.g., cloud architecture diagram, mountain sunset)..."
                       : selectedDocObj
-                      ? `Ask about ${selectedDocObj.title}...`
-                      : "Ask a question or switch modes above to generate/search images..."
+                      ? `Ask Subrat about ${selectedDocObj.title}...`
+                      : "Ask Subrat a question or switch modes above to generate/search images..."
                   }
                   className="flex-1 min-w-0 bg-transparent px-2 py-1.5 text-base md:text-sm text-white placeholder-slate-500 focus:outline-none"
                 />
@@ -750,7 +751,7 @@ export default function Workspace() {
               <div>
                 <h3 className="text-base font-bold text-white">Upload Knowledge Source</h3>
                 <p className="text-xs text-slate-400">
-                  Add a PDF, TXT, or Markdown file to query with Gemini.
+                  Add a PDF, TXT, or Markdown file to query with Subrat AI.
                 </p>
               </div>
               <button
