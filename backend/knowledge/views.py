@@ -1,4 +1,5 @@
 from datetime import timedelta
+import logging
 from django.utils import timezone
 from django.db.models import Sum, Count
 from django.db.models.functions import TruncDate
@@ -21,6 +22,9 @@ from .services import (
     generate_ai_image,
     search_web_image,
 )
+
+logger = logging.getLogger(__name__)
+
 
 class DocumentListCreateView(generics.ListCreateAPIView):
     serializer_class = DocumentSerializer
@@ -67,9 +71,11 @@ class DocumentListCreateView(generics.ListCreateAPIView):
         )
         return Response(DocumentSerializer(doc).data, status=status.HTTP_201_CREATED)
 
+
 class DocumentDeleteView(generics.DestroyAPIView):
     def get_queryset(self):
         return Document.objects.filter(user=self.request.user)
+
 
 class ChatSessionListCreateView(generics.ListCreateAPIView):
     serializer_class = ChatSessionSerializer
@@ -87,11 +93,13 @@ class ChatSessionListCreateView(generics.ListCreateAPIView):
         )
         serializer.save(user=self.request.user, document=document, title=title)
 
+
 class ChatSessionDetailView(generics.RetrieveDestroyAPIView):
     serializer_class = ChatSessionDetailSerializer
 
     def get_queryset(self):
         return ChatSession.objects.filter(user=self.request.user)
+
 
 class AskQuestionView(APIView):
     def post(self, request, pk):
@@ -154,7 +162,16 @@ class AskQuestionView(APIView):
                     completion_tokens=ai_result["completion_tokens"],
                 )
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_502_BAD_GATEWAY)
+            logger.exception("AskQuestionView failed (mode=%s): %s", mode, e)
+            friendly_messages = {
+                "generate_image": "Subrat AI couldn't generate that image right now. Please try again in a moment.",
+                "search_image": "No matching web images were found for that query. Try a different description or use Create Image.",
+                "chat": "Subrat AI is temporarily busy handling requests. Please try again in a few seconds.",
+            }
+            return Response(
+                {"error": friendly_messages.get(mode, "Something went wrong. Please try again.")},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
 
         return Response(
             {
@@ -163,6 +180,7 @@ class AskQuestionView(APIView):
             },
             status=status.HTTP_201_CREATED,
         )
+
 
 class UsageMetricsView(APIView):
     def get(self, request):
