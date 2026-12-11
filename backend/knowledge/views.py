@@ -1,5 +1,6 @@
 from datetime import timedelta
 import logging
+import re
 from django.utils import timezone
 from django.db.models import Sum, Count
 from django.db.models.functions import TruncDate
@@ -129,9 +130,20 @@ class AskQuestionView(APIView):
 
         history = list(session.messages.exclude(id=user_msg.id).order_by("created_at"))
 
+        is_image_edit = bool(
+            user_image
+            and re.search(
+                r"\b(make this|edit|generate|create|put him|put her|put me|stand with|change background|replace)\b",
+                display_question,
+                re.IGNORECASE,
+            )
+        )
+
         try:
-            if mode == "generate_image":
-                img_data_uri = generate_ai_image(display_question, history=history)
+            if mode == "generate_image" or is_image_edit:
+                img_data_uri = generate_ai_image(
+                    display_question, history=history, user_image=user_image
+                )
                 assistant_msg = Message.objects.create(
                     session=session,
                     role="assistant",
@@ -151,6 +163,28 @@ class AskQuestionView(APIView):
                 )
             else:
                 doc_text = session.document.extracted_text if session.document else ""
+
+                # Cross-session memory: pull saved notes & recent user messages across past chats
+                if not doc_text:
+                    saved_notes = Document.objects.filter(user=request.user).order_by("-created_at")[:5]
+                    notes_context = "\n\n".join(
+                        f"[Saved Note: {d.title}]\n{d.extracted_text[:4000]}" for d in saved_notes
+                    )
+
+                    past_msgs = (
+                        Message.objects.filter(session__user=request.user, role="user")
+                        .exclude(session=session)
+                        .order_by("-created_at")[:30]
+                    )
+                    past_facts = "\n".join(f"- {m.content[:250]}" for m in reversed(past_msgs))
+
+                    memory_blocks = []
+                    if notes_context:
+                        memory_blocks.append(f"User's Saved Knowledge Base:\n{notes_context}")
+                    if past_facts:
+                        memory_blocks.append(f"Facts & Messages from User's Previous Chats:\n{past_facts}")
+                    doc_text = "\n\n".join(memory_blocks)
+
                 ai_result = ask_document_assistant(
                     doc_text, history, display_question, user_image=user_image
                 )

@@ -13,6 +13,7 @@ HEADERS = {
     "User-Agent": "SubratAIStudio/1.0 (https://documind-ai-assistant-roan.vercel.app; contact@subratai.local)"
 }
 
+
 def extract_text_from_pdf(uploaded_file) -> str:
     """Extracts readable text from an uploaded PDF file."""
     reader = PdfReader(uploaded_file)
@@ -23,12 +24,13 @@ def extract_text_from_pdf(uploaded_file) -> str:
             pages_text.append(text)
     return "\n\n".join(pages_text).strip()
 
+
 def ask_document_assistant(doc_text: str, history: list, question: str, user_image: str = "") -> dict:
     """Answers document/general questions as Subrat AI with multi-model fallback and optional user image."""
     system_instruction = (
         "You are Subrat AI, an intelligent multimodal knowledge assistant created by Subrat. "
         "Provide clear, accurate, well-structured answers in Markdown. "
-        "When document context is provided, ground your answer strictly in that context."
+        "When reference documents or user memory notes are provided, use them naturally and accurately to answer the user's question."
     )
 
     contents = []
@@ -40,7 +42,7 @@ def ask_document_assistant(doc_text: str, history: list, question: str, user_ima
     if doc_text:
         user_parts.append(
             types.Part.from_text(
-                text=f"Reference Document Content:\n\"\"\"\n{doc_text[:30000]}\n\"\"\"\n\nUser Question: {question}"
+                text=f"Reference Context & User Memory:\n\"\"\"\n{doc_text[:30000]}\n\"\"\"\n\nUser Question: {question}"
             )
         )
     else:
@@ -77,6 +79,7 @@ def ask_document_assistant(doc_text: str, history: list, question: str, user_ima
 
     raise RuntimeError(" | ".join(errors))
 
+
 def resolve_visual_prompt(history: list, raw_prompt: str) -> str:
     """Resolves pronouns ('him', 'her', 'more of that') and fixes spelling typos."""
     clean = re.sub(
@@ -109,9 +112,47 @@ def resolve_visual_prompt(history: list, raw_prompt: str) -> str:
 
     return clean or raw_prompt.strip()
 
-def generate_ai_image(prompt: str, history: list = None) -> str:
-    """Generates a watermark-free image for Subrat AI using Cloudflare Workers AI with fallbacks."""
-    resolved_prompt = resolve_visual_prompt(history or [], prompt)
+
+def _describe_subject_with_edit(user_image: str, edit_instruction: str) -> str:
+    """Uses Gemini Vision to blend an uploaded subject description with the requested edit."""
+    if not (user_image and user_image.startswith("data:") and ";base64," in user_image):
+        return edit_instruction
+
+    header, b64_data = user_image.split(";base64,", 1)
+    mime_type = header.replace("data:", "") or "image/png"
+    img_part = types.Part.from_bytes(data=base64.b64decode(b64_data), mime_type=mime_type)
+
+    for model_name in ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"]:
+        try:
+            res = client.models.generate_content(
+                model=model_name,
+                contents=[
+                    img_part,
+                    (
+                        f"User edit instruction: \"{edit_instruction}\"\n\n"
+                        "Write a single, detailed, photorealistic image-generation prompt (25-45 words) "
+                        "that accurately describes the exact person/subject from the uploaded photo "
+                        "(age, ethnicity, hair, facial features, clothing) combined naturally with the requested scene or edit. "
+                        "Return ONLY the prompt text."
+                    ),
+                ],
+            )
+            blended = (res.text or "").strip().strip('"')
+            if blended:
+                return blended
+        except Exception:
+            continue
+
+    return edit_instruction
+
+
+def generate_ai_image(prompt: str, history: list = None, user_image: str = "") -> str:
+    """Generates or edits a watermark-free image for Subrat AI using Cloudflare Workers AI with fallbacks."""
+    if user_image:
+        resolved_prompt = _describe_subject_with_edit(user_image, prompt)
+    else:
+        resolved_prompt = resolve_visual_prompt(history or [], prompt)
+
     errors = []
 
     # 1. Cloudflare Workers AI Free Tier (FLUX.1-schnell — watermark-free)
@@ -142,9 +183,17 @@ def generate_ai_image(prompt: str, history: list = None) -> str:
 
     # 2. Gemini native image model (active if billing is linked to GEMINI_API_KEY)
     try:
+        contents = [resolved_prompt]
+        if user_image and user_image.startswith("data:") and ";base64," in user_image:
+            header, b64_data = user_image.split(";base64,", 1)
+            mime_type = header.replace("data:", "") or "image/png"
+            contents = [
+                types.Part.from_bytes(data=base64.b64decode(b64_data), mime_type=mime_type),
+                prompt,
+            ]
         response = client.models.generate_content(
             model="gemini-3.1-flash-lite-image",
-            contents=resolved_prompt,
+            contents=contents,
             config=types.GenerateContentConfig(
                 response_modalities=["IMAGE"],
                 image_config=types.ImageConfig(aspect_ratio="16:9"),
@@ -179,6 +228,7 @@ def generate_ai_image(prompt: str, history: list = None) -> str:
         errors.append(f"Pollinations error: {e}")
 
     raise ValueError(" | ".join(errors))
+
 
 def search_web_image(query: str, history: list = None) -> dict:
     """Context-aware web image search that resolves pronouns/typos and skips already-shown URLs."""
