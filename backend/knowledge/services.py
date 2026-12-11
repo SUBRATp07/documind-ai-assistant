@@ -110,11 +110,12 @@ def resolve_visual_prompt(history: list, raw_prompt: str) -> str:
     return clean or raw_prompt.strip()
 
 def generate_ai_image(prompt: str, history: list = None) -> str:
-    """Generates an image for Subrat AI using Hugging Face Inference Providers with fallbacks."""
+    """Generates an image for Subrat AI using Hugging Face Inference Providers with detailed diagnostics."""
     resolved_prompt = resolve_visual_prompt(history or [], prompt)
+    errors = []
 
     # 1. Hugging Face Free Inference Providers (FLUX.1-schnell -> SDXL fallback)
-    hf_token = os.environ.get("HF_TOKEN")
+    hf_token = os.environ.get("HF_TOKEN", "").strip()
     if hf_token:
         hf_models = [
             "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell",
@@ -126,14 +127,19 @@ def generate_ai_image(prompt: str, history: list = None) -> str:
                     model_url,
                     headers={"Authorization": f"Bearer {hf_token}"},
                     json={"inputs": resolved_prompt},
-                    timeout=22,
+                    timeout=25,
                 )
                 if hf_res.status_code == 200 and hf_res.headers.get("content-type", "").startswith("image/"):
                     b64 = base64.b64encode(hf_res.content).decode("utf-8")
                     mime = hf_res.headers["content-type"].split(";")[0]
                     return f"data:{mime};base64,{b64}"
-            except Exception:
-                continue
+                errors.append(
+                    f"HF {model_url.split('/')[-1]} ({hf_res.status_code}): {hf_res.text[:140]}"
+                )
+            except Exception as e:
+                errors.append(f"HF request failed: {e}")
+    else:
+        errors.append("HF_TOKEN is missing or empty in Render Environment Variables")
 
     # 2. Gemini native image model (active if billing is linked to GEMINI_API_KEY)
     try:
@@ -150,12 +156,12 @@ def generate_ai_image(prompt: str, history: list = None) -> str:
                 b64 = base64.b64encode(part.inline_data.data).decode("utf-8")
                 mime = part.inline_data.mime_type or "image/png"
                 return f"data:{mime};base64,{b64}"
-    except Exception:
-        pass
+    except Exception as e:
+        errors.append(f"Gemini image unavailable: {str(e)[:90]}")
 
     # 3. Authenticated Pollinations API (if POLLINATIONS_API_KEY is set)
     encoded_prompt = quote(resolved_prompt)
-    poll_key = os.environ.get("POLLINATIONS_API_KEY")
+    poll_key = os.environ.get("POLLINATIONS_API_KEY", "").strip()
     if poll_key:
         try:
             img_res = requests.get(
@@ -167,12 +173,11 @@ def generate_ai_image(prompt: str, history: list = None) -> str:
                 b64 = base64.b64encode(img_res.content).decode("utf-8")
                 mime = img_res.headers.get("content-type", "image/jpeg").split(";")[0]
                 return f"data:{mime};base64,{b64}"
-        except Exception:
-            pass
+            errors.append(f"Pollinations ({img_res.status_code}): {img_res.text[:100]}")
+        except Exception as e:
+            errors.append(f"Pollinations failed: {e}")
 
-    raise ValueError(
-        "No active image generation key found. Add a free HF_TOKEN in Render Environment Variables to enable Subrat AI image generation."
-    )
+    raise ValueError(" | ".join(errors))
 
 def search_web_image(query: str, history: list = None) -> dict:
     """Context-aware web image search that resolves pronouns/typos and skips already-shown URLs."""
