@@ -110,10 +110,32 @@ def resolve_visual_prompt(history: list, raw_prompt: str) -> str:
     return clean or raw_prompt.strip()
 
 def generate_ai_image(prompt: str, history: list = None) -> str:
-    """Generates an image for Subrat AI using Gemini (if billed) with automatic free-tier fallbacks."""
+    """Generates an image for Subrat AI using Hugging Face Inference Providers with fallbacks."""
     resolved_prompt = resolve_visual_prompt(history or [], prompt)
 
-    # 1. Try Gemini native image model (works when billing is enabled on the API key)
+    # 1. Hugging Face Free Inference Providers (FLUX.1-schnell -> SDXL fallback)
+    hf_token = os.environ.get("HF_TOKEN")
+    if hf_token:
+        hf_models = [
+            "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell",
+            "https://router.huggingface.co/hf-inference/models/stabilityai/stable-diffusion-xl-base-1.0",
+        ]
+        for model_url in hf_models:
+            try:
+                hf_res = requests.post(
+                    model_url,
+                    headers={"Authorization": f"Bearer {hf_token}"},
+                    json={"inputs": resolved_prompt},
+                    timeout=22,
+                )
+                if hf_res.status_code == 200 and hf_res.headers.get("content-type", "").startswith("image/"):
+                    b64 = base64.b64encode(hf_res.content).decode("utf-8")
+                    mime = hf_res.headers["content-type"].split(";")[0]
+                    return f"data:{mime};base64,{b64}"
+            except Exception:
+                continue
+
+    # 2. Gemini native image model (active if billing is linked to GEMINI_API_KEY)
     try:
         response = client.models.generate_content(
             model="gemini-3.1-flash-lite-image",
@@ -131,40 +153,25 @@ def generate_ai_image(prompt: str, history: list = None) -> str:
     except Exception:
         pass
 
-    # 2. Optional Hugging Face Free Inference API (if HF_TOKEN is set on Render)
-    hf_token = os.environ.get("HF_TOKEN")
-    if hf_token:
+    # 3. Authenticated Pollinations API (if POLLINATIONS_API_KEY is set)
+    encoded_prompt = quote(resolved_prompt)
+    poll_key = os.environ.get("POLLINATIONS_API_KEY")
+    if poll_key:
         try:
-            hf_res = requests.post(
-                "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell",
-                headers={"Authorization": f"Bearer {hf_token}"},
-                json={"inputs": resolved_prompt},
-                timeout=30,
+            img_res = requests.get(
+                f"https://gen.pollinations.ai/image/{encoded_prompt}?width=1024&height=576&nologo=true&model=flux",
+                headers={**HEADERS, "Authorization": f"Bearer {poll_key}"},
+                timeout=20,
             )
-            if hf_res.status_code == 200 and hf_res.headers.get("content-type", "").startswith("image/"):
-                b64 = base64.b64encode(hf_res.content).decode("utf-8")
-                return f"data:{hf_res.headers['content-type']};base64,{b64}"
+            if img_res.status_code == 200 and img_res.headers.get("content-type", "").startswith("image/"):
+                b64 = base64.b64encode(img_res.content).decode("utf-8")
+                mime = img_res.headers.get("content-type", "image/jpeg").split(";")[0]
+                return f"data:{mime};base64,{b64}"
         except Exception:
             pass
 
-    # 3. Pollinations.ai Flux fallback (supports optional POLLINATIONS_API_KEY)
-    encoded_prompt = quote(resolved_prompt)
-    poll_headers = dict(HEADERS)
-    poll_key = os.environ.get("POLLINATIONS_API_KEY")
-    if poll_key:
-        poll_headers["Authorization"] = f"Bearer {poll_key}"
-        poll_url = f"https://gen.pollinations.ai/image/{encoded_prompt}?width=1024&height=576&nologo=true&model=flux"
-    else:
-        poll_url = f"https://image.pollinations.ai/prompt/{encoded_prompt}?width=1024&height=576&nologo=true&model=flux"
-
-    img_res = requests.get(poll_url, headers=poll_headers, timeout=45)
-    if img_res.status_code == 200 and img_res.headers.get("content-type", "").startswith("image/"):
-        b64 = base64.b64encode(img_res.content).decode("utf-8")
-        mime = img_res.headers.get("content-type", "image/jpeg").split(";")[0]
-        return f"data:{mime};base64,{b64}"
-
     raise ValueError(
-        "Image generation quota is exhausted or busy right now. Add an HF_TOKEN or POLLINATIONS_API_KEY in Render Environment Variables for unlimited free generations."
+        "No active image generation key found. Add a free HF_TOKEN in Render Environment Variables to enable Subrat AI image generation."
     )
 
 def search_web_image(query: str, history: list = None) -> dict:
