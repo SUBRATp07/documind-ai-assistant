@@ -1,8 +1,10 @@
 import base64
+from io import BytesIO
 import os
 import re
 from urllib.parse import quote
 import requests
+from PIL import Image
 from pypdf import PdfReader
 from google import genai
 from google.genai import types
@@ -55,7 +57,7 @@ def ask_document_assistant(doc_text: str, history: list, question: str, user_ima
 
     contents.append(types.Content(role="user", parts=user_parts))
 
-    models_to_try = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+    models_to_try = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"]
     errors = []
     for model_name in models_to_try:
         try:
@@ -90,7 +92,7 @@ def resolve_visual_prompt(history: list, raw_prompt: str) -> str:
         f"{m.role}: {m.content[:150]}" for m in history[-6:]
     ) if history else "None"
 
-    for model_name in ["gemini-3.8-flash", "gemini-3.5-flash-lite"]:
+    for model_name in ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"]:
         try:
             res = client.models.generate_content(
                 model=model_name,
@@ -109,77 +111,45 @@ def resolve_visual_prompt(history: list, raw_prompt: str) -> str:
 
     return clean or raw_prompt.strip()
 
+def _crop_bottom_watermark(image_bytes: bytes, crop_px: int = 38) -> str:
+    """Crops the bottom watermark strip and returns a clean Base64 PNG data URI."""
+    img = Image.open(BytesIO(image_bytes)).convert("RGB")
+    w, h = img.size
+    if h > crop_px * 2:
+        img = img.crop((0, 0, w, h - crop_px))
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+    return f"data:image/png;base64,{b64}"
+
 def generate_ai_image(prompt: str, history: list = None) -> str:
-    """Generates an image for Subrat AI using Hugging Face Inference Providers with fallbacks."""
+    """Generates a watermark-free image for Subrat AI using Cloudflare Workers AI with clean fallbacks."""
     resolved_prompt = resolve_visual_prompt(history or [], prompt)
     errors = []
 
-    # 1. Hugging Face Inference Providers (fal-ai & together routers using HF_TOKEN)
-    hf_token = os.environ.get("HF_TOKEN", "").strip()
-    if hf_token:
-        hf_endpoints = [
-            (
-                "fal-ai/FLUX.1-schnell",
-                "https://router.huggingface.co/fal-ai/fal-ai/flux/schnell",
-                {"prompt": resolved_prompt},
-            ),
-            (
-                "together/FLUX.1-schnell",
-                "https://router.huggingface.co/together/v1/images/generations",
-                {
-                    "model": "black-forest-labs/FLUX.1-schnell",
-                    "prompt": resolved_prompt,
-                    "width": 1024,
-                    "height": 576,
-                    "response_format": "b64_json",
-                },
-            ),
-            (
-                "hf-inference/FLUX.2-dev",
-                "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.2-dev",
-                {"inputs": resolved_prompt},
-            ),
-        ]
-        for label, url, payload in hf_endpoints:
-            try:
-                hf_res = requests.post(
-                    url,
-                    headers={"Authorization": f"Bearer {hf_token}"},
-                    json=payload,
-                    timeout=25,
-                )
-                content_type = hf_res.headers.get("content-type", "")
-                if hf_res.status_code == 200:
-                    # Case A: Direct binary image response
-                    if content_type.startswith("image/"):
-                        b64 = base64.b64encode(hf_res.content).decode("utf-8")
-                        mime = content_type.split(";")[0]
-                        return f"data:{mime};base64,{b64}"
-
-                    # Case B: JSON response containing base64 or image URL (fal-ai / together)
-                    data = hf_res.json()
-                    if isinstance(data, dict):
-                        if data.get("images") and isinstance(data["images"], list):
-                            img_item = data["images"][0]
-                            img_url = img_item.get("url") if isinstance(img_item, dict) else img_item
-                            if img_url:
-                                if img_url.startswith("data:image/"):
-                                    return img_url
-                                img_dl = requests.get(img_url, timeout=15)
-                                if img_dl.status_code == 200:
-                                    b64 = base64.b64encode(img_dl.content).decode("utf-8")
-                                    mime = img_dl.headers.get("content-type", "image/jpeg").split(";")[0]
-                                    return f"data:{mime};base64,{b64}"
-                        if data.get("data") and isinstance(data["data"], list):
-                            b64_json = data["data"][0].get("b64_json")
-                            if b64_json:
-                                return f"data:image/png;base64,{b64_json}"
-
-                errors.append(f"{label} ({hf_res.status_code}): {hf_res.text[:120]}")
-            except Exception as e:
-                errors.append(f"{label} error: {e}")
-    else:
-        errors.append("HF_TOKEN is missing or empty in Render Environment Variables")
+    # 1. Cloudflare Workers AI Free Tier (FLUX.1-schnell — 10,000 free neurons/day, no watermark)
+    cf_account = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+    cf_token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+    if cf_account and cf_token:
+        try:
+            cf_res = requests.post(
+                f"https://api.cloudflare.com/client/v4/accounts/{cf_account}/ai/run/@cf/black-forest-labs/flux-1-schnell",
+                headers={"Authorization": f"Bearer {cf_token}"},
+                json={"prompt": resolved_prompt, "steps": 4},
+                timeout=22,
+            )
+            if cf_res.status_code == 200:
+                ct = cf_res.headers.get("content-type", "")
+                if ct.startswith("image/"):
+                    b64 = base64.b64encode(cf_res.content).decode("utf-8")
+                    return f"data:{ct.split(';')[0]};base64,{b64}"
+                data = cf_res.json()
+                b64_img = data.get("result", {}).get("image")
+                if b64_img:
+                    return f"data:image/png;base64,{b64_img}"
+            errors.append(f"Cloudflare ({cf_res.status_code}): {cf_res.text[:100]}")
+        except Exception as e:
+            errors.append(f"Cloudflare error: {e}")
 
     # 2. Gemini native image model (active if billing is linked to GEMINI_API_KEY)
     try:
@@ -197,10 +167,27 @@ def generate_ai_image(prompt: str, history: list = None) -> str:
                 mime = part.inline_data.mime_type or "image/png"
                 return f"data:{mime};base64,{b64}"
     except Exception as e:
-        errors.append(f"Gemini image unavailable: {str(e)[:90]}")
+        errors.append(f"Gemini image: {str(e)[:80]}")
+
+    # 3. Zero-key Pollinations Flux with automatic watermark crop
+    encoded_prompt = quote(resolved_prompt)
+    poll_key = os.environ.get("POLLINATIONS_API_KEY", "").strip()
+    poll_headers = dict(HEADERS)
+    if poll_key:
+        poll_headers["Authorization"] = f"Bearer {poll_key}"
+        poll_url = f"https://gen.pollinations.ai/image/{encoded_prompt}?width=1024&height=614&nologo=true&model=flux"
+    else:
+        poll_url = f"https://image.pollinations.ai/prompt/{encoded_prompt}?width=1024&height=614&nologo=true"
+
+    try:
+        img_res = requests.get(poll_url, headers=poll_headers, timeout=22)
+        if img_res.status_code == 200 and img_res.headers.get("content-type", "").startswith("image/"):
+            return _crop_bottom_watermark(img_res.content, crop_px=38)
+        errors.append(f"Pollinations ({img_res.status_code})")
+    except Exception as e:
+        errors.append(f"Pollinations error: {e}")
 
     raise ValueError(" | ".join(errors))
-    
 
 def search_web_image(query: str, history: list = None) -> dict:
     """Context-aware web image search that resolves pronouns/typos and skips already-shown URLs."""
@@ -208,7 +195,6 @@ def search_web_image(query: str, history: list = None) -> dict:
     clean_query = resolve_visual_prompt(history, query)
     seen_urls = {m.image_url for m in history if getattr(m, "image_url", None)}
 
-    # 1. Unsplash API (returns up to 10 results so follow-ups pick fresh unseen photos)
     unsplash_key = os.environ.get("UNSPLASH_CLIENT_ID")
     if unsplash_key:
         try:
@@ -229,7 +215,6 @@ def search_web_image(query: str, history: list = None) -> dict:
         except Exception:
             pass
 
-    # 2. English Wikipedia PageImages API
     try:
         wp_res = requests.get(
             "https://en.wikipedia.org/w/api.php",
@@ -259,7 +244,6 @@ def search_web_image(query: str, history: list = None) -> dict:
     except Exception:
         pass
 
-    # 3. Wikimedia Commons Search (returns up to 10 distinct photos so "other images" works)
     try:
         wiki_res = requests.get(
             "https://commons.wikimedia.org/w/api.php",
