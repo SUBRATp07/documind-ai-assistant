@@ -1,10 +1,8 @@
 import base64
-from io import BytesIO
 import os
 import re
 from urllib.parse import quote
 import requests
-from PIL import Image
 from pypdf import PdfReader
 from google import genai
 from google.genai import types
@@ -111,23 +109,12 @@ def resolve_visual_prompt(history: list, raw_prompt: str) -> str:
 
     return clean or raw_prompt.strip()
 
-def _crop_bottom_watermark(image_bytes: bytes, crop_px: int = 38) -> str:
-    """Crops the bottom watermark strip and returns a clean Base64 PNG data URI."""
-    img = Image.open(BytesIO(image_bytes)).convert("RGB")
-    w, h = img.size
-    if h > crop_px * 2:
-        img = img.crop((0, 0, w, h - crop_px))
-    buf = BytesIO()
-    img.save(buf, format="PNG")
-    b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
-    return f"data:image/png;base64,{b64}"
-
 def generate_ai_image(prompt: str, history: list = None) -> str:
-    """Generates a watermark-free image for Subrat AI using Cloudflare Workers AI with clean fallbacks."""
+    """Generates a watermark-free image for Subrat AI using Cloudflare Workers AI with fallbacks."""
     resolved_prompt = resolve_visual_prompt(history or [], prompt)
     errors = []
 
-    # 1. Cloudflare Workers AI Free Tier (FLUX.1-schnell — 10,000 free neurons/day, no watermark)
+    # 1. Cloudflare Workers AI Free Tier (FLUX.1-schnell — watermark-free)
     cf_account = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
     cf_token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
     if cf_account and cf_token:
@@ -147,9 +134,11 @@ def generate_ai_image(prompt: str, history: list = None) -> str:
                 b64_img = data.get("result", {}).get("image")
                 if b64_img:
                     return f"data:image/png;base64,{b64_img}"
-            errors.append(f"Cloudflare ({cf_res.status_code}): {cf_res.text[:100]}")
+            errors.append(f"Cloudflare ({cf_res.status_code}): {cf_res.text[:120]}")
         except Exception as e:
             errors.append(f"Cloudflare error: {e}")
+    else:
+        errors.append("CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN missing on Render")
 
     # 2. Gemini native image model (active if billing is linked to GEMINI_API_KEY)
     try:
@@ -169,20 +158,22 @@ def generate_ai_image(prompt: str, history: list = None) -> str:
     except Exception as e:
         errors.append(f"Gemini image: {str(e)[:80]}")
 
-    # 3. Zero-key Pollinations Flux with automatic watermark crop
+    # 3. Pollinations.ai Flux fallback
     encoded_prompt = quote(resolved_prompt)
     poll_key = os.environ.get("POLLINATIONS_API_KEY", "").strip()
     poll_headers = dict(HEADERS)
     if poll_key:
         poll_headers["Authorization"] = f"Bearer {poll_key}"
-        poll_url = f"https://gen.pollinations.ai/image/{encoded_prompt}?width=1024&height=614&nologo=true&model=flux"
+        poll_url = f"https://gen.pollinations.ai/image/{encoded_prompt}?width=1024&height=576&nologo=true&model=flux"
     else:
-        poll_url = f"https://image.pollinations.ai/prompt/{encoded_prompt}?width=1024&height=614&nologo=true"
+        poll_url = f"https://image.pollinations.ai/prompt/{encoded_prompt}?width=1024&height=576&nologo=true"
 
     try:
         img_res = requests.get(poll_url, headers=poll_headers, timeout=22)
         if img_res.status_code == 200 and img_res.headers.get("content-type", "").startswith("image/"):
-            return _crop_bottom_watermark(img_res.content, crop_px=38)
+            b64 = base64.b64encode(img_res.content).decode("utf-8")
+            mime = img_res.headers.get("content-type", "image/jpeg").split(";")[0]
+            return f"data:{mime};base64,{b64}"
         errors.append(f"Pollinations ({img_res.status_code})")
     except Exception as e:
         errors.append(f"Pollinations error: {e}")
