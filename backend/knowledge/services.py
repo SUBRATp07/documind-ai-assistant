@@ -110,34 +110,74 @@ def resolve_visual_prompt(history: list, raw_prompt: str) -> str:
     return clean or raw_prompt.strip()
 
 def generate_ai_image(prompt: str, history: list = None) -> str:
-    """Generates an image for Subrat AI using Hugging Face Inference Providers with detailed diagnostics."""
+    """Generates an image for Subrat AI using Hugging Face Inference Providers with fallbacks."""
     resolved_prompt = resolve_visual_prompt(history or [], prompt)
     errors = []
 
-    # 1. Hugging Face Free Inference Providers (FLUX.1-schnell -> SDXL fallback)
+    # 1. Hugging Face Inference Providers (fal-ai & together routers using HF_TOKEN)
     hf_token = os.environ.get("HF_TOKEN", "").strip()
     if hf_token:
-        hf_models = [
-            "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell",
-            "https://router.huggingface.co/hf-inference/models/stabilityai/stable-diffusion-xl-base-1.0",
+        hf_endpoints = [
+            (
+                "fal-ai/FLUX.1-schnell",
+                "https://router.huggingface.co/fal-ai/fal-ai/flux/schnell",
+                {"prompt": resolved_prompt},
+            ),
+            (
+                "together/FLUX.1-schnell",
+                "https://router.huggingface.co/together/v1/images/generations",
+                {
+                    "model": "black-forest-labs/FLUX.1-schnell",
+                    "prompt": resolved_prompt,
+                    "width": 1024,
+                    "height": 576,
+                    "response_format": "b64_json",
+                },
+            ),
+            (
+                "hf-inference/FLUX.2-dev",
+                "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.2-dev",
+                {"inputs": resolved_prompt},
+            ),
         ]
-        for model_url in hf_models:
+        for label, url, payload in hf_endpoints:
             try:
                 hf_res = requests.post(
-                    model_url,
+                    url,
                     headers={"Authorization": f"Bearer {hf_token}"},
-                    json={"inputs": resolved_prompt},
+                    json=payload,
                     timeout=25,
                 )
-                if hf_res.status_code == 200 and hf_res.headers.get("content-type", "").startswith("image/"):
-                    b64 = base64.b64encode(hf_res.content).decode("utf-8")
-                    mime = hf_res.headers["content-type"].split(";")[0]
-                    return f"data:{mime};base64,{b64}"
-                errors.append(
-                    f"HF {model_url.split('/')[-1]} ({hf_res.status_code}): {hf_res.text[:140]}"
-                )
+                content_type = hf_res.headers.get("content-type", "")
+                if hf_res.status_code == 200:
+                    # Case A: Direct binary image response
+                    if content_type.startswith("image/"):
+                        b64 = base64.b64encode(hf_res.content).decode("utf-8")
+                        mime = content_type.split(";")[0]
+                        return f"data:{mime};base64,{b64}"
+
+                    # Case B: JSON response containing base64 or image URL (fal-ai / together)
+                    data = hf_res.json()
+                    if isinstance(data, dict):
+                        if data.get("images") and isinstance(data["images"], list):
+                            img_item = data["images"][0]
+                            img_url = img_item.get("url") if isinstance(img_item, dict) else img_item
+                            if img_url:
+                                if img_url.startswith("data:image/"):
+                                    return img_url
+                                img_dl = requests.get(img_url, timeout=15)
+                                if img_dl.status_code == 200:
+                                    b64 = base64.b64encode(img_dl.content).decode("utf-8")
+                                    mime = img_dl.headers.get("content-type", "image/jpeg").split(";")[0]
+                                    return f"data:{mime};base64,{b64}"
+                        if data.get("data") and isinstance(data["data"], list):
+                            b64_json = data["data"][0].get("b64_json")
+                            if b64_json:
+                                return f"data:image/png;base64,{b64_json}"
+
+                errors.append(f"{label} ({hf_res.status_code}): {hf_res.text[:120]}")
             except Exception as e:
-                errors.append(f"HF request failed: {e}")
+                errors.append(f"{label} error: {e}")
     else:
         errors.append("HF_TOKEN is missing or empty in Render Environment Variables")
 
@@ -159,25 +199,8 @@ def generate_ai_image(prompt: str, history: list = None) -> str:
     except Exception as e:
         errors.append(f"Gemini image unavailable: {str(e)[:90]}")
 
-    # 3. Authenticated Pollinations API (if POLLINATIONS_API_KEY is set)
-    encoded_prompt = quote(resolved_prompt)
-    poll_key = os.environ.get("POLLINATIONS_API_KEY", "").strip()
-    if poll_key:
-        try:
-            img_res = requests.get(
-                f"https://gen.pollinations.ai/image/{encoded_prompt}?width=1024&height=576&nologo=true&model=flux",
-                headers={**HEADERS, "Authorization": f"Bearer {poll_key}"},
-                timeout=20,
-            )
-            if img_res.status_code == 200 and img_res.headers.get("content-type", "").startswith("image/"):
-                b64 = base64.b64encode(img_res.content).decode("utf-8")
-                mime = img_res.headers.get("content-type", "image/jpeg").split(";")[0]
-                return f"data:{mime};base64,{b64}"
-            errors.append(f"Pollinations ({img_res.status_code}): {img_res.text[:100]}")
-        except Exception as e:
-            errors.append(f"Pollinations failed: {e}")
-
     raise ValueError(" | ".join(errors))
+    
 
 def search_web_image(query: str, history: list = None) -> dict:
     """Context-aware web image search that resolves pronouns/typos and skips already-shown URLs."""
