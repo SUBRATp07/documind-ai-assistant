@@ -13,6 +13,8 @@ HEADERS = {
     "User-Agent": "SubratAIStudio/1.0 (https://documind-ai-assistant-roan.vercel.app; contact@subratai.local)"
 }
 
+TEXT_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"]
+
 
 def extract_text_from_pdf(uploaded_file) -> str:
     """Extracts readable text from an uploaded PDF file."""
@@ -25,8 +27,38 @@ def extract_text_from_pdf(uploaded_file) -> str:
     return "\n\n".join(pages_text).strip()
 
 
-def ask_document_assistant(doc_text: str, history: list, question: str, user_image: str = "") -> dict:
-    """Answers document/general questions as Subrat AI with multi-model fallback and optional user image."""
+def detect_chat_intent(question: str, has_image: bool = False, has_history_image: bool = False) -> str:
+    """Routes a single unified chat input into 'generate_image', 'search_image', or 'chat'."""
+    q = question.strip()
+
+    # 1. Explicit web photo search phrases
+    if re.search(
+        r"\b(find|search|show me|look up|get)\b.*\b(real|actual|web|google|wikipedia)?\s*(photo|photos|picture|pictures|pic|pics|image|images)\b",
+        q,
+        re.IGNORECASE,
+    ) and not re.search(r"\b(generate|create|draw|paint|render|ai|make)\b", q, re.IGNORECASE):
+        return "search_image"
+
+    # 2. Explicit AI image creation
+    if re.search(
+        r"\b(generate|create|draw|paint|render|design|imagine)\b.*\b(image|photo|picture|pic|art|illustration|wallpaper|logo|portrait)\b",
+        q,
+        re.IGNORECASE,
+    ):
+        return "generate_image"
+
+    # 3. Image editing (either newly uploaded image or follow-up edit on the last chat image)
+    if (has_image or has_history_image) and re.search(
+        r"\b(make this|now make|edit|put him|put her|put me|stand with|change the background|change background|wear|wearing|replace|turn him|turn her|turn this)\b",
+        q,
+        re.IGNORECASE,
+    ):
+        return "generate_image"
+
+    return "chat"
+
+
+def _build_chat_payload(doc_text: str, history: list, question: str, user_image: str = ""):
     system_instruction = (
         "You are Subrat AI, an intelligent multimodal knowledge assistant created by Subrat. "
         "Provide clear, accurate, well-structured answers in Markdown. "
@@ -56,10 +88,14 @@ def ask_document_assistant(doc_text: str, history: list, question: str, user_ima
         )
 
     contents.append(types.Content(role="user", parts=user_parts))
+    return system_instruction, contents
 
-    models_to_try = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"]
+
+def ask_document_assistant(doc_text: str, history: list, question: str, user_image: str = "") -> dict:
+    """Answers document/general questions as Subrat AI with multi-model fallback."""
+    system_instruction, contents = _build_chat_payload(doc_text, history, question, user_image)
     errors = []
-    for model_name in models_to_try:
+    for model_name in TEXT_MODELS:
         try:
             response = client.models.generate_content(
                 model=model_name,
@@ -67,17 +103,75 @@ def ask_document_assistant(doc_text: str, history: list, question: str, user_ima
                 config=types.GenerateContentConfig(system_instruction=system_instruction),
             )
             usage = getattr(response, "usage_metadata", None)
-            prompt_tokens = getattr(usage, "prompt_token_count", 0) or 0
-            completion_tokens = getattr(usage, "candidates_token_count", 0) or 0
             return {
                 "answer": response.text or "No response generated.",
-                "prompt_tokens": prompt_tokens,
-                "completion_tokens": completion_tokens,
+                "prompt_tokens": getattr(usage, "prompt_token_count", 0) or 0,
+                "completion_tokens": getattr(usage, "candidates_token_count", 0) or 0,
             }
         except Exception as e:
             errors.append(f"{model_name}: {e}")
 
     raise RuntimeError(" | ".join(errors))
+
+
+def stream_document_assistant(doc_text: str, history: list, question: str, user_image: str = ""):
+    """Yields text chunks from Gemini and ends with a usage tuple ('__USAGE__', prompt_tok, comp_tok)."""
+    system_instruction, contents = _build_chat_payload(doc_text, history, question, user_image)
+    errors = []
+    for model_name in TEXT_MODELS:
+        try:
+            stream = client.models.generate_content_stream(
+                model=model_name,
+                contents=contents,
+                config=types.GenerateContentConfig(system_instruction=system_instruction),
+            )
+            prompt_tokens = 0
+            completion_tokens = 0
+            for chunk in stream:
+                usage = getattr(chunk, "usage_metadata", None)
+                if usage:
+                    prompt_tokens = getattr(usage, "prompt_token_count", prompt_tokens) or prompt_tokens
+                    completion_tokens = getattr(usage, "candidates_token_count", completion_tokens) or completion_tokens
+                if chunk.text:
+                    yield ("chunk", chunk.text)
+            yield ("usage", prompt_tokens, completion_tokens)
+            return
+        except Exception as e:
+            errors.append(f"{model_name}: {e}")
+
+    raise RuntimeError(" | ".join(errors))
+
+
+def extract_user_memory(question: str) -> str:
+    """Extracts a concise personal fact if the user shared something worth remembering long-term."""
+    if len(question.strip()) < 8 or question.strip().endswith("?"):
+        return ""
+    if not re.search(
+        r"\b(my |i am |i'm |remember|is my|she is|he is|lives in|works at|born on|birthday|favorite|call me)\b",
+        question,
+        re.IGNORECASE,
+    ):
+        return ""
+
+    for model_name in TEXT_MODELS:
+        try:
+            res = client.models.generate_content(
+                model=model_name,
+                contents=(
+                    f"User message: \"{question}\"\n\n"
+                    "If this message contains a factual personal detail, relationship, preference, or name "
+                    "worth remembering for future conversations, rewrite it as one concise third-person fact "
+                    "(e.g., 'Soumika is Subrat's close friend.'). "
+                    "If it does NOT contain a memorable personal fact, reply with ONLY: NONE"
+                ),
+            )
+            fact = (res.text or "").strip().strip('"')
+            if fact and fact.upper() != "NONE" and len(fact) <= 220:
+                return fact
+            return ""
+        except Exception:
+            continue
+    return ""
 
 
 def resolve_visual_prompt(history: list, raw_prompt: str) -> str:
@@ -93,7 +187,7 @@ def resolve_visual_prompt(history: list, raw_prompt: str) -> str:
         f"{m.role}: {m.content[:150]}" for m in history[-6:]
     ) if history else "None"
 
-    for model_name in ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"]:
+    for model_name in TEXT_MODELS:
         try:
             res = client.models.generate_content(
                 model=model_name,
@@ -122,7 +216,7 @@ def _describe_subject_with_edit(user_image: str, edit_instruction: str) -> str:
     mime_type = header.replace("data:", "") or "image/png"
     img_part = types.Part.from_bytes(data=base64.b64decode(b64_data), mime_type=mime_type)
 
-    for model_name in ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash"]:
+    for model_name in TEXT_MODELS:
         try:
             res = client.models.generate_content(
                 model=model_name,
@@ -164,7 +258,7 @@ def generate_ai_image(prompt: str, history: list = None, user_image: str = "") -
     if cf_account and cf_token:
         cf_headers = {"Authorization": f"Bearer {cf_token}"}
 
-        # 1A. Face/subject-preserving image editing via FLUX.2 [klein] 4B when user_image is present
+        # 1A. Face/subject-preserving image editing via FLUX.2 [klein] 4B when reference image exists
         if has_ref_image:
             try:
                 header, b64_data = user_image.split(";base64,", 1)
@@ -375,5 +469,5 @@ def search_web_image(query: str, history: list = None) -> dict:
         pass
 
     raise ValueError(
-        f"No additional web images found for '{clean_query}'. Try 'Create Image' mode to generate a custom visual!"
+        f"No additional web images found for '{clean_query}'. Try generating a custom visual instead!"
     )
