@@ -158,13 +158,13 @@ def generate_ai_image(prompt: str, history: list = None, user_image: str = "") -
     )
     errors = []
 
-    # 1. Cloudflare Workers AI Free Tier
+    # 1. Cloudflare Workers AI Free Tier (Primary — fast & watermark-free)
     cf_account = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
     cf_token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
     if cf_account and cf_token:
         cf_headers = {"Authorization": f"Bearer {cf_token}"}
 
-        # 1A. Face/subject-preserving image editing via FLUX.2 [klein] 4B when user_image is uploaded
+        # 1A. Face/subject-preserving image editing via FLUX.2 [klein] 4B when user_image is present
         if has_ref_image:
             try:
                 header, b64_data = user_image.split(";base64,", 1)
@@ -172,9 +172,15 @@ def generate_ai_image(prompt: str, history: list = None, user_image: str = "") -
                 ext = mime_type.split("/")[-1] or "png"
                 img_bytes = base64.b64decode(b64_data)
 
+                normalized_edit = re.sub(
+                    r"\b(him|her|this person|the person)\b",
+                    "the person from input_image_0",
+                    resolved_prompt,
+                    flags=re.IGNORECASE,
+                )
                 edit_prompt = (
                     f"Keep the exact facial features, identity, and likeness of the person in input_image_0. "
-                    f"{resolved_prompt}. Photorealistic, natural lighting, high detail."
+                    f"{normalized_edit}. Photorealistic, natural lighting, high detail."
                 )
                 cf_edit_res = requests.post(
                     f"https://api.cloudflare.com/client/v4/accounts/{cf_account}/ai/run/@cf/black-forest-labs/flux-2-klein-4b",
@@ -187,7 +193,7 @@ def generate_ai_image(prompt: str, history: list = None, user_image: str = "") -
                         "width": "1024",
                         "height": "576",
                     },
-                    timeout=30,
+                    timeout=15,
                 )
                 if cf_edit_res.status_code == 200:
                     ct = cf_edit_res.headers.get("content-type", "")
@@ -215,7 +221,7 @@ def generate_ai_image(prompt: str, history: list = None, user_image: str = "") -
                 f"https://api.cloudflare.com/client/v4/accounts/{cf_account}/ai/run/@cf/black-forest-labs/flux-1-schnell",
                 headers=cf_headers,
                 json={"prompt": fallback_prompt, "steps": 4},
-                timeout=22,
+                timeout=10,
             )
             if cf_res.status_code == 200:
                 ct = cf_res.headers.get("content-type", "")
@@ -269,7 +275,7 @@ def generate_ai_image(prompt: str, history: list = None, user_image: str = "") -
         poll_url = f"https://image.pollinations.ai/prompt/{encoded_prompt}?width=1024&height=576&nologo=true"
 
     try:
-        img_res = requests.get(poll_url, headers=poll_headers, timeout=22)
+        img_res = requests.get(poll_url, headers=poll_headers, timeout=10)
         if img_res.status_code == 200 and img_res.headers.get("content-type", "").startswith("image/"):
             b64 = base64.b64encode(img_res.content).decode("utf-8")
             mime = img_res.headers.get("content-type", "image/jpeg").split(";")[0]

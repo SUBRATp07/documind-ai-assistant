@@ -130,19 +130,36 @@ class AskQuestionView(APIView):
 
         history = list(session.messages.exclude(id=user_msg.id).order_by("created_at"))
 
+        # Carry forward the latest uploaded or generated image in this chat for follow-up edits
+        effective_image = user_image
+        if not effective_image and (
+            mode == "generate_image"
+            or re.search(
+                r"\b(him|her|this person|the person|same person|now make|put him|put her|edit it|change the background|make it)\b",
+                display_question,
+                re.IGNORECASE,
+            )
+        ):
+            for prev_msg in reversed(history):
+                if getattr(prev_msg, "image_url", None) and prev_msg.image_url.startswith("data:"):
+                    effective_image = prev_msg.image_url
+                    break
+
         is_image_edit = bool(
-            user_image
+            effective_image
             and re.search(
-                r"\b(make this|edit|generate|create|put him|put her|put me|stand with|change background|replace)\b",
+                r"\b(make this|now make|edit|generate|create|put him|put her|put me|stand with|change background|change the background|replace|make it)\b",
                 display_question,
                 re.IGNORECASE,
             )
         )
 
+        effective_mode = "generate_image" if (mode == "generate_image" or is_image_edit) else mode
+
         try:
-            if mode == "generate_image" or is_image_edit:
+            if effective_mode == "generate_image":
                 img_data_uri = generate_ai_image(
-                    display_question, history=history, user_image=user_image
+                    display_question, history=history, user_image=effective_image
                 )
                 assistant_msg = Message.objects.create(
                     session=session,
@@ -151,7 +168,7 @@ class AskQuestionView(APIView):
                     image_url=img_data_uri,
                     image_source="subrat",
                 )
-            elif mode == "search_image":
+            elif effective_mode == "search_image":
                 web_img = search_web_image(display_question, history=history)
                 subject = web_img.get("resolved_subject", display_question)
                 assistant_msg = Message.objects.create(
@@ -196,14 +213,14 @@ class AskQuestionView(APIView):
                     completion_tokens=ai_result["completion_tokens"],
                 )
         except Exception as e:
-            logger.exception("AskQuestionView failed (mode=%s): %s", mode, e)
+            logger.exception("AskQuestionView failed (mode=%s): %s", effective_mode, e)
             friendly_messages = {
                 "generate_image": "Subrat AI couldn't generate that image right now. Please try again in a moment.",
                 "search_image": "No matching web images were found for that query. Try a different description or use Create Image.",
                 "chat": "Subrat AI is temporarily busy handling requests. Please try again in a few seconds.",
             }
             return Response(
-                {"error": friendly_messages.get(mode, "Something went wrong. Please try again.")},
+                {"error": friendly_messages.get(effective_mode, "Something went wrong. Please try again.")},
                 status=status.HTTP_502_BAD_GATEWAY,
             )
 
