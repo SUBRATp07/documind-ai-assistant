@@ -21,6 +21,12 @@ import {
   Globe,
   Wand2,
   Download,
+  Mic,
+  MicOff,
+  Volume2,
+  Square,
+  Brain,
+  FileDown,
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import api from "../api/axios";
@@ -28,25 +34,22 @@ import api from "../api/axios";
 const FEATURE_CARDS = [
   {
     title: "Executive Summary",
-    desc: "Condense the entire document into clear bullet takeaways",
+    desc: "Condense your attached document into clear bullet takeaways",
     prompt: "Provide an executive summary of this document with key takeaways.",
-    mode: "chat",
     icon: BookOpen,
     color: "bg-purple-500/15 text-purple-300 border-purple-500/30",
   },
   {
     title: "Generate AI Visual",
-    desc: "Create custom illustrations, diagrams, or concept art with Subrat AI",
-    prompt: "A futuristic dark obsidian AI data center with glowing purple neural nodes",
-    mode: "generate_image",
+    desc: "Create custom illustrations or edit uploaded photos with Subrat AI",
+    prompt: "Generate an image of a futuristic dark obsidian AI studio with glowing purple neural nodes",
     icon: Wand2,
     color: "bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30",
   },
   {
     title: "Browse Web Images",
-    desc: "Search and display real-world reference photos directly in chat",
-    prompt: "Modern minimalist workspace setup",
-    mode: "search_image",
+    desc: "Find real-world reference photos directly inside the unified chat",
+    prompt: "Show me a real photo of modern minimalist workspace setup",
     icon: Globe,
     color: "bg-sky-500/15 text-sky-300 border-sky-500/30",
   },
@@ -54,23 +57,31 @@ const FEATURE_CARDS = [
     title: "Action Items & Next Steps",
     desc: "Identify tasks, deliverables, and responsibilities from your file",
     prompt: "List all action items, deliverables, or next steps mentioned in this document.",
-    mode: "chat",
     icon: ListChecks,
     color: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
   },
 ];
 
+const QUICK_CHIPS = [
+  { label: "Summarize PDF", text: "Summarize the attached document in bullet points." },
+  { label: "Quiz Me", text: "Create 5 practice questions based on my notes." },
+  { label: "Generate Image", text: "Create an image of " },
+  { label: "Find Web Photo", text: "Show me a real photo of " },
+];
+
 export default function Workspace() {
   const [documents, setDocuments] = useState([]);
   const [sessions, setSessions] = useState([]);
+  const [memories, setMemories] = useState([]);
   const [activeSession, setActiveSession] = useState(null);
   const [messages, setMessages] = useState([]);
   const [selectedDocId, setSelectedDocId] = useState("");
   const [question, setQuestion] = useState("");
-  const [mode, setMode] = useState("chat"); // "chat" | "generate_image" | "search_image"
   const [attachedImage, setAttachedImage] = useState("");
   const [sending, setSending] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
+  const [speakingId, setSpeakingId] = useState(null);
+  const [listening, setListening] = useState(false);
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
   const [mobileSourcesOpen, setMobileSourcesOpen] = useState(false);
 
@@ -81,9 +92,23 @@ export default function Workspace() {
   const [uploadFile, setUploadFile] = useState(null);
   const [uploading, setUploading] = useState(false);
 
+  // Memory modal state
+  const [showMemoryModal, setShowMemoryModal] = useState(false);
+  const [newMemoryFact, setNewMemoryFact] = useState("");
+
   const messagesEndRef = useRef(null);
   const imageInputRef = useRef(null);
+  const recognitionRef = useRef(null);
   const username = localStorage.getItem("username") || "there";
+
+  const loadMemories = async () => {
+    try {
+      const memRes = await api.get("/memories/");
+      setMemories(memRes.data);
+    } catch {
+      // Ignore if migration hasn't run yet
+    }
+  };
 
   const loadInitialData = async () => {
     const [docsRes, sessRes] = await Promise.all([
@@ -92,6 +117,7 @@ export default function Workspace() {
     ]);
     setDocuments(docsRes.data);
     setSessions(sessRes.data);
+    loadMemories();
     if (sessRes.data.length > 0 && !activeSession) {
       selectSession(sessRes.data[0].id);
     }
@@ -99,6 +125,10 @@ export default function Workspace() {
 
   useEffect(() => {
     loadInitialData();
+    return () => {
+      window.speechSynthesis?.cancel();
+      recognitionRef.current?.stop();
+    };
   }, []);
 
   useEffect(() => {
@@ -128,16 +158,78 @@ export default function Workspace() {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = () => {
-      setAttachedImage(reader.result);
-      setMode("chat");
-    };
+    reader.onload = () => setAttachedImage(reader.result);
     reader.readAsDataURL(file);
     e.target.value = "";
   };
 
-  const submitQuestion = async (textToAsk, modeOverride = null) => {
-    const activeMode = modeOverride || mode;
+  const toggleVoiceInput = () => {
+    const SpeechRecognition =
+      window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      alert("Voice input is not supported in this browser. Try Chrome or Edge.");
+      return;
+    }
+
+    if (listening) {
+      recognitionRef.current?.stop();
+      setListening(false);
+      return;
+    }
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = "en-US";
+    recognition.interimResults = true;
+    recognition.continuous = false;
+
+    recognition.onstart = () => setListening(true);
+    recognition.onresult = (event) => {
+      const transcript = Array.from(event.results)
+        .map((r) => r[0].transcript)
+        .join("");
+      setQuestion(transcript);
+    };
+    recognition.onerror = () => setListening(false);
+    recognition.onend = () => setListening(false);
+
+    recognitionRef.current = recognition;
+    recognition.start();
+  };
+
+  const toggleSpeak = (id, text) => {
+    if (!window.speechSynthesis) return;
+    if (speakingId === id) {
+      window.speechSynthesis.cancel();
+      setSpeakingId(null);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const cleanText = text.replace(/[#*_`>]/g, "");
+    const utterance = new SpeechSynthesisUtterance(cleanText);
+    utterance.onend = () => setSpeakingId(null);
+    utterance.onerror = () => setSpeakingId(null);
+    setSpeakingId(id);
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const exportChatMarkdown = () => {
+    if (!messages.length) return;
+    const title = activeSession?.title || "Subrat AI Conversation";
+    const lines = [`# ${title}\n`];
+    messages.forEach((m) => {
+      const speaker = m.role === "user" ? `**${username}**` : "**Subrat AI**";
+      lines.push(`### ${speaker}\n${m.content}\n`);
+    });
+    const blob = new Blob([lines.join("\n---\n\n")], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "chat"}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const submitQuestion = async (textToAsk) => {
     if ((!textToAsk.trim() && !attachedImage) || sending) return;
 
     let currentSession = activeSession;
@@ -154,35 +246,114 @@ export default function Workspace() {
     setAttachedImage("");
     setSending(true);
 
-    const tempMsg = {
-      id: Date.now(),
-      role: "user",
-      content: textToAsk || "Analyze this uploaded image",
-      image_url: outgoingImage || null,
-      image_source: outgoingImage ? "upload" : "",
-    };
-    setMessages((prev) => [...prev, tempMsg]);
+    const tempUserId = Date.now();
+    const tempBotId = Date.now() + 1;
+
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: tempUserId,
+        role: "user",
+        content: textToAsk || "Analyze this uploaded image",
+        image_url: outgoingImage || null,
+        image_source: outgoingImage ? "upload" : "",
+      },
+    ]);
 
     try {
-      const res = await api.post(`/sessions/${currentSession.id}/ask/`, {
-        question: textToAsk,
-        mode: activeMode,
-        user_image: outgoingImage,
+      const baseURL = (api.defaults.baseURL || "").replace(/\/$/, "");
+      const token =
+        localStorage.getItem("access_token") ||
+        localStorage.getItem("access") ||
+        localStorage.getItem("token") ||
+        "";
+
+      const response = await fetch(`${baseURL}/sessions/${currentSession.id}/ask/`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          question: textToAsk,
+          user_image: outgoingImage,
+          stream: true,
+        }),
       });
-      setMessages((prev) => [
-        ...prev.filter((m) => m.id !== tempMsg.id),
-        res.data.user_message,
-        res.data.assistant_message,
-      ]);
+
+      const contentType = response.headers.get("content-type") || "";
+
+      // Streaming NDJSON text path
+      if (response.ok && contentType.includes("application/x-ndjson") && response.body) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let streamedText = "";
+
+        setMessages((prev) => [
+          ...prev,
+          { id: tempBotId, role: "assistant", content: "" },
+        ]);
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            const evt = JSON.parse(line);
+            if (evt.type === "user") {
+              setMessages((prev) =>
+                prev.map((m) => (m.id === tempUserId ? evt.message : m))
+              );
+            } else if (evt.type === "chunk") {
+              streamedText += evt.text;
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === tempBotId ? { ...m, content: streamedText } : m
+                )
+              );
+            } else if (evt.type === "done") {
+              setMessages((prev) =>
+                prev.map((m) => (m.id === tempBotId ? evt.message : m))
+              );
+            } else if (evt.type === "error") {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === tempBotId
+                    ? { ...m, content: `⚠️ **Error:** ${evt.error}` }
+                    : m
+                )
+              );
+            }
+          }
+        }
+      } else {
+        // Standard JSON response (images, web search, or errors)
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data?.error || "Failed to process request.");
+        }
+        setMessages((prev) => [
+          ...prev.filter((m) => m.id !== tempUserId),
+          data.user_message,
+          data.assistant_message,
+        ]);
+      }
+
       const sessRes = await api.get("/sessions/");
       setSessions(sessRes.data);
+      loadMemories();
     } catch (err) {
       setMessages((prev) => [
-        ...prev,
+        ...prev.filter((m) => m.id !== tempBotId),
         {
-          id: Date.now() + 1,
+          id: Date.now() + 2,
           role: "assistant",
-          content: `⚠️ **Error:** ${err.response?.data?.error || "Failed to process request."}`,
+          content: `⚠️ **Error:** ${err.message || "Failed to process request."}`,
         },
       ]);
     } finally {
@@ -193,6 +364,19 @@ export default function Workspace() {
   const handleAsk = (e) => {
     e.preventDefault();
     submitQuestion(question);
+  };
+
+  const handleAddMemory = async (e) => {
+    e.preventDefault();
+    if (!newMemoryFact.trim()) return;
+    const res = await api.post("/memories/", { fact: newMemoryFact.trim() });
+    setMemories([res.data, ...memories]);
+    setNewMemoryFact("");
+  };
+
+  const handleDeleteMemory = async (id) => {
+    await api.delete(`/memories/${id}/`);
+    setMemories(memories.filter((m) => m.id !== id));
   };
 
   const handleUploadSubmit = async (e) => {
@@ -282,6 +466,32 @@ export default function Workspace() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              onClick={() => setShowMemoryModal(true)}
+              title="Manage Saved Memories"
+              className="px-2.5 py-2 rounded-xl bg-white/[0.05] hover:bg-white/10 border border-white/10 text-purple-200 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <Brain className="w-3.5 h-3.5 text-fuchsia-400" />
+              <span className="hidden sm:inline">Memory</span>
+              {memories.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-purple-600/40 text-[10px]">
+                  {memories.length}
+                </span>
+              )}
+            </button>
+
+            {messages.length > 0 && (
+              <button
+                type="button"
+                onClick={exportChatMarkdown}
+                title="Export conversation as Markdown"
+                className="p-2 rounded-xl bg-white/[0.05] hover:bg-white/10 border border-white/10 text-slate-300 transition cursor-pointer"
+              >
+                <FileDown className="w-4 h-4" />
+              </button>
+            )}
+
+            <button
+              type="button"
               onClick={() => handleNewChat()}
               className="px-3 md:px-3.5 py-2 rounded-xl bg-gradient-to-r from-purple-600 to-fuchsia-600 hover:from-purple-500 hover:to-fuchsia-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm shadow-purple-600/30 transition cursor-pointer"
             >
@@ -326,8 +536,8 @@ export default function Workspace() {
               </h2>
               <p className="text-xs md:text-sm text-slate-400 max-w-md mb-6 md:mb-8">
                 {selectedDocObj
-                  ? `Connected to "${selectedDocObj.title}". Query your file, generate visuals with Subrat AI, or search web images below.`
-                  : "Query documents, generate visuals with Subrat AI, search web images, or upload photos directly in chat."}
+                  ? `Connected to "${selectedDocObj.title}". Ask anything, attach photos to edit, or generate visuals in one unified chat.`
+                  : "One unified workspace—ask questions, query documents, generate or edit images, and search web photos naturally."}
               </p>
 
               {/* 2x2 Feature Prompt Cards */}
@@ -338,7 +548,7 @@ export default function Workspace() {
                     <button
                       key={card.title}
                       type="button"
-                      onClick={() => submitQuestion(card.prompt, card.mode)}
+                      onClick={() => submitQuestion(card.prompt)}
                       className="p-3.5 md:p-4 rounded-2xl bg-[#13111C] hover:bg-[#191625] border border-white/10 hover:border-purple-500/40 shadow-md transition cursor-pointer group flex items-start gap-3.5"
                     >
                       <div className={`p-2.5 rounded-xl border shrink-0 ${card.color}`}>
@@ -379,13 +589,14 @@ export default function Workspace() {
                         : "bg-[#13111C] border border-white/10 text-slate-200 shadow-md prose prose-invert prose-sm max-w-none rounded-bl-sm"
                     }`}
                   >
-                    {/* Render Image if attached, generated, or fetched from web */}
                     {msg.image_url && (
                       <div className="mb-2.5 relative group rounded-xl overflow-hidden border border-white/15 bg-black/50">
                         <img
                           src={msg.image_url}
                           alt={msg.content || "Workspace visual"}
-                          onLoad={() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" })}
+                          onLoad={() =>
+                            messagesEndRef.current?.scrollIntoView({ behavior: "smooth" })
+                          }
                           className="w-full max-h-96 object-contain mx-auto"
                         />
                         <div className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-black/70 text-[10px] font-semibold uppercase tracking-wider text-purple-200 backdrop-blur-md">
@@ -412,7 +623,7 @@ export default function Workspace() {
                       msg.content
                     ) : (
                       <>
-                        <ReactMarkdown>{msg.content}</ReactMarkdown>
+                        <ReactMarkdown>{msg.content || "..."}</ReactMarkdown>
                         <div className="mt-3 pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
                           <div className="flex gap-3">
                             {msg.prompt_tokens > 0 && (
@@ -422,23 +633,43 @@ export default function Workspace() {
                               <span>Response: {msg.completion_tokens} tok</span>
                             )}
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => copyMessage(msg.id, msg.content)}
-                            className="inline-flex items-center gap-1 text-slate-400 hover:text-purple-300 font-medium transition cursor-pointer"
-                          >
-                            {copiedId === msg.id ? (
-                              <>
-                                <Check className="w-3.5 h-3.5 text-emerald-400" />
-                                <span className="text-emerald-400">Copied</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3.5 h-3.5" />
-                                <span>Copy</span>
-                              </>
-                            )}
-                          </button>
+                          <div className="flex items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() => toggleSpeak(msg.id, msg.content)}
+                              className="inline-flex items-center gap-1 text-slate-400 hover:text-purple-300 font-medium transition cursor-pointer"
+                            >
+                              {speakingId === msg.id ? (
+                                <>
+                                  <Square className="w-3 h-3 text-fuchsia-400" />
+                                  <span className="text-fuchsia-400">Stop</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Volume2 className="w-3.5 h-3.5" />
+                                  <span>Listen</span>
+                                </>
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => copyMessage(msg.id, msg.content)}
+                              className="inline-flex items-center gap-1 text-slate-400 hover:text-purple-300 font-medium transition cursor-pointer"
+                            >
+                              {copiedId === msg.id ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                                  <span className="text-emerald-400">Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3.5 h-3.5" />
+                                  <span>Copy</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
                         </div>
                       </>
                     )}
@@ -455,13 +686,7 @@ export default function Workspace() {
                     <span className="w-2 h-2 rounded-full bg-purple-400 animate-bounce [animation-delay:-0.3s]" />
                     <span className="w-2 h-2 rounded-full bg-fuchsia-400 animate-bounce [animation-delay:-0.15s]" />
                     <span className="w-2 h-2 rounded-full bg-purple-400 animate-bounce" />
-                    <span className="ml-1">
-                      {mode === "generate_image"
-                        ? "Subrat is generating visual..."
-                        : mode === "search_image"
-                        ? "Subrat is searching web images..."
-                        : "Subrat is thinking..."}
-                    </span>
+                    <span className="ml-1">Subrat is working on it...</span>
                   </div>
                 </div>
               )}
@@ -471,71 +696,44 @@ export default function Workspace() {
           )}
         </div>
 
-        {/* Rich Multimodal Prompt Composer */}
+        {/* Unified Single-Mode Prompt Composer */}
         <div className="px-3.5 md:px-10 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2 bg-gradient-to-t from-[#07060B] via-[#07060B] to-transparent">
           <form onSubmit={handleAsk} className="max-w-3xl mx-auto">
+            {/* Quick Prompt Chips */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-2 no-scrollbar">
+              {QUICK_CHIPS.map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  onClick={() => setQuestion(chip.text)}
+                  className="px-2.5 py-1 rounded-full bg-white/[0.04] hover:bg-purple-500/20 border border-white/10 hover:border-purple-500/40 text-[11px] text-slate-300 hover:text-purple-200 whitespace-nowrap transition cursor-pointer"
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+
             <div className="bg-[#13111C] border border-white/15 focus-within:border-purple-400 focus-within:ring-4 focus-within:ring-purple-500/15 rounded-2xl p-2 md:p-2.5 shadow-2xl shadow-black/50 transition">
-              {/* Top Mode & Source Bar */}
+              {/* Top Context & Attachment Bar */}
               <div className="flex flex-wrap items-center justify-between gap-2 px-1.5 md:px-2 pb-2 mb-1.5 border-b border-white/10">
-                {/* Mode Selector Pills */}
-                <div className="flex items-center gap-1 bg-white/[0.04] p-1 rounded-xl border border-white/10">
-                  <button
-                    type="button"
-                    onClick={() => setMode("chat")}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer ${
-                      mode === "chat"
-                        ? "bg-purple-600 text-white shadow-xs"
-                        : "text-slate-400 hover:text-white"
-                    }`}
+                <div className="flex items-center gap-2">
+                  <select
+                    value={selectedDocId}
+                    onChange={(e) => setSelectedDocId(e.target.value)}
+                    className="bg-purple-500/15 text-purple-200 font-semibold text-xs md:text-[11px] rounded-lg px-2.5 py-1 border border-purple-500/30 focus:outline-none cursor-pointer truncate max-w-[180px] sm:max-w-[240px]"
                   >
-                    <MessageCircle className="w-3 h-3" />
-                    <span>Ask Docs</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMode("generate_image")}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer ${
-                      mode === "generate_image"
-                        ? "bg-fuchsia-600 text-white shadow-xs"
-                        : "text-slate-400 hover:text-white"
-                    }`}
-                  >
-                    <Wand2 className="w-3 h-3" />
-                    <span>Create Image</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMode("search_image")}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer ${
-                      mode === "search_image"
-                        ? "bg-sky-600 text-white shadow-xs"
-                        : "text-slate-400 hover:text-white"
-                    }`}
-                  >
-                    <Globe className="w-3 h-3" />
-                    <span>Web Image</span>
-                  </button>
+                    <option value="" className="bg-[#13111C] text-white">
+                      General AI + Memory
+                    </option>
+                    {documents.map((doc) => (
+                      <option key={doc.id} value={doc.id} className="bg-[#13111C] text-white">
+                        {doc.title}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
-                {/* Right Source & Attachment Actions */}
-                <div className="flex items-center gap-2.5">
-                  {mode === "chat" && (
-                    <select
-                      value={selectedDocId}
-                      onChange={(e) => setSelectedDocId(e.target.value)}
-                      className="bg-purple-500/15 text-purple-200 font-semibold text-xs md:text-[11px] rounded-lg px-2 py-1 border border-purple-500/30 focus:outline-none cursor-pointer truncate max-w-[150px] sm:max-w-[210px]"
-                    >
-                      <option value="" className="bg-[#13111C] text-white">
-                        General AI (No File)
-                      </option>
-                      {documents.map((doc) => (
-                        <option key={doc.id} value={doc.id} className="bg-[#13111C] text-white">
-                          {doc.title}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-
+                <div className="flex items-center gap-3">
                   <input
                     ref={imageInputRef}
                     type="file"
@@ -546,11 +744,11 @@ export default function Workspace() {
                   <button
                     type="button"
                     onClick={() => imageInputRef.current?.click()}
-                    title="Attach an image to display in chat"
+                    title="Attach an image to analyze or edit"
                     className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400 hover:text-fuchsia-300 transition cursor-pointer"
                   >
                     <ImageIcon className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Image</span>
+                    <span>Image</span>
                   </button>
 
                   <button
@@ -559,7 +757,7 @@ export default function Workspace() {
                     className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400 hover:text-purple-300 transition cursor-pointer"
                   >
                     <Paperclip className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">PDF / Note</span>
+                    <span>PDF / Note</span>
                   </button>
                 </div>
               </div>
@@ -581,39 +779,45 @@ export default function Workspace() {
                       <X className="w-3 h-3" />
                     </button>
                   </div>
-                  <span className="text-[11px] text-slate-400">Image ready to post</span>
+                  <span className="text-[11px] text-slate-400">
+                    Image ready — ask a question or describe an edit
+                  </span>
                 </div>
               )}
 
-              {/* Input Row */}
+              {/* Unified Input Row */}
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={toggleVoiceInput}
+                  title={listening ? "Stop voice input" : "Speak your prompt"}
+                  className={`p-2 rounded-xl border transition cursor-pointer shrink-0 ${
+                    listening
+                      ? "bg-rose-600/20 border-rose-500 text-rose-400 animate-pulse"
+                      : "bg-white/[0.04] hover:bg-white/10 border-white/10 text-slate-300"
+                  }`}
+                >
+                  {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                </button>
+
                 <input
                   type="text"
                   value={question}
                   onChange={(e) => setQuestion(e.target.value)}
                   placeholder={
-                    mode === "generate_image"
-                      ? "Describe the image you want Subrat to generate..."
-                      : mode === "search_image"
-                      ? "Search web images (e.g., cloud architecture diagram, mountain sunset)..."
-                      : selectedDocObj
-                      ? `Ask Subrat about ${selectedDocObj.title}...`
-                      : "Ask Subrat a question or switch modes above to generate/search images..."
+                    selectedDocObj
+                      ? `Ask about ${selectedDocObj.title}, attach a photo, or describe an image...`
+                      : "Ask Subrat anything, attach a photo to edit, or describe an image to create..."
                   }
                   className="flex-1 min-w-0 bg-transparent px-2 py-1.5 text-base md:text-sm text-white placeholder-slate-500 focus:outline-none"
                 />
+
                 <button
                   type="submit"
                   disabled={sending || (!question.trim() && !attachedImage)}
-                  className="px-3.5 md:px-4 py-2 bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-sm shadow-purple-600/30 transition cursor-pointer shrink-0"
+                  className="px-3.5 md:px-4 py-2 bg-gradient-to-r from-purple-600 to-fuchsia-600 hover:from-purple-500 hover:to-fuchsia-500 disabled:opacity-40 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-sm shadow-purple-600/30 transition cursor-pointer shrink-0"
                 >
-                  <span className="hidden sm:inline">
-                    {mode === "generate_image"
-                      ? "Generate"
-                      : mode === "search_image"
-                      ? "Search"
-                      : "Send"}
-                  </span>
+                  <span className="hidden sm:inline">Send</span>
                   <Send className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -742,6 +946,73 @@ export default function Workspace() {
           </div>
         </div>
       </aside>
+
+      {/* Persistent Memory Manager Modal */}
+      {showMemoryModal && (
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-[#13111C] border border-purple-500/30 rounded-3xl w-full max-w-lg p-5 md:p-6 shadow-2xl shadow-black max-h-[85dvh] flex flex-col">
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <Brain className="w-5 h-5 text-fuchsia-400" />
+                <div>
+                  <h3 className="text-base font-bold text-white">Subrat AI Memory</h3>
+                  <p className="text-xs text-slate-400">
+                    Facts remembered across all conversations.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMemoryModal(false)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleAddMemory} className="flex gap-2 mb-4">
+              <input
+                type="text"
+                value={newMemoryFact}
+                onChange={(e) => setNewMemoryFact(e.target.value)}
+                placeholder="Add a fact (e.g., Soumika is my close friend)..."
+                className="flex-1 bg-white/[0.05] border border-white/15 rounded-xl px-3.5 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-purple-400"
+              />
+              <button
+                type="submit"
+                disabled={!newMemoryFact.trim()}
+                className="px-3.5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer"
+              >
+                Save
+              </button>
+            </form>
+
+            <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+              {memories.length === 0 ? (
+                <p className="text-xs text-slate-500 text-center py-8">
+                  No saved memories yet. Tell Subrat AI about yourself or add one above.
+                </p>
+              ) : (
+                memories.map((mem) => (
+                  <div
+                    key={mem.id}
+                    className="flex items-center justify-between gap-3 p-3 rounded-xl bg-white/[0.04] border border-white/10 text-xs text-slate-200"
+                  >
+                    <span>{mem.fact}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteMemory(mem.id)}
+                      className="text-slate-400 hover:text-rose-400 p-1 shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Document Upload Modal */}
       {showUpload && (
