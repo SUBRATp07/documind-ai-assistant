@@ -147,23 +147,74 @@ def _describe_subject_with_edit(user_image: str, edit_instruction: str) -> str:
 
 
 def generate_ai_image(prompt: str, history: list = None, user_image: str = "") -> str:
-    """Generates or edits a watermark-free image for Subrat AI using Cloudflare Workers AI with fallbacks."""
-    if user_image:
-        resolved_prompt = _describe_subject_with_edit(user_image, prompt)
-    else:
-        resolved_prompt = resolve_visual_prompt(history or [], prompt)
-
+    """Generates or edits a watermark-free image for Subrat AI with face-preserving reference support."""
+    has_ref_image = bool(
+        user_image and user_image.startswith("data:") and ";base64," in user_image
+    )
+    resolved_prompt = (
+        prompt.strip()
+        if has_ref_image
+        else resolve_visual_prompt(history or [], prompt)
+    )
     errors = []
 
-    # 1. Cloudflare Workers AI Free Tier (FLUX.1-schnell — watermark-free)
+    # 1. Cloudflare Workers AI Free Tier
     cf_account = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
     cf_token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
     if cf_account and cf_token:
+        cf_headers = {"Authorization": f"Bearer {cf_token}"}
+
+        # 1A. Face/subject-preserving image editing via FLUX.2 [klein] 4B when user_image is uploaded
+        if has_ref_image:
+            try:
+                header, b64_data = user_image.split(";base64,", 1)
+                mime_type = header.replace("data:", "") or "image/png"
+                ext = mime_type.split("/")[-1] or "png"
+                img_bytes = base64.b64decode(b64_data)
+
+                edit_prompt = (
+                    f"Keep the exact facial features, identity, and likeness of the person in input_image_0. "
+                    f"{resolved_prompt}. Photorealistic, natural lighting, high detail."
+                )
+                cf_edit_res = requests.post(
+                    f"https://api.cloudflare.com/client/v4/accounts/{cf_account}/ai/run/@cf/black-forest-labs/flux-2-klein-4b",
+                    headers=cf_headers,
+                    files={
+                        "input_image_0": (f"reference.{ext}", img_bytes, mime_type),
+                    },
+                    data={
+                        "prompt": edit_prompt,
+                        "width": "1024",
+                        "height": "576",
+                    },
+                    timeout=30,
+                )
+                if cf_edit_res.status_code == 200:
+                    ct = cf_edit_res.headers.get("content-type", "")
+                    if ct.startswith("image/"):
+                        b64 = base64.b64encode(cf_edit_res.content).decode("utf-8")
+                        return f"data:{ct.split(';')[0]};base64,{b64}"
+                    data = cf_edit_res.json()
+                    b64_img = data.get("result", {}).get("image")
+                    if b64_img:
+                        return f"data:image/png;base64,{b64_img}"
+                errors.append(
+                    f"Cloudflare flux-2-klein ({cf_edit_res.status_code}): {cf_edit_res.text[:140]}"
+                )
+            except Exception as e:
+                errors.append(f"Cloudflare flux-2-klein error: {e}")
+
+        # 1B. Fast text-to-image (or fallback if reference edit fails) via FLUX.1-schnell
         try:
+            fallback_prompt = (
+                _describe_subject_with_edit(user_image, prompt)
+                if has_ref_image
+                else resolved_prompt
+            )
             cf_res = requests.post(
                 f"https://api.cloudflare.com/client/v4/accounts/{cf_account}/ai/run/@cf/black-forest-labs/flux-1-schnell",
-                headers={"Authorization": f"Bearer {cf_token}"},
-                json={"prompt": resolved_prompt, "steps": 4},
+                headers=cf_headers,
+                json={"prompt": fallback_prompt, "steps": 4},
                 timeout=22,
             )
             if cf_res.status_code == 200:
@@ -175,24 +226,24 @@ def generate_ai_image(prompt: str, history: list = None, user_image: str = "") -
                 b64_img = data.get("result", {}).get("image")
                 if b64_img:
                     return f"data:image/png;base64,{b64_img}"
-            errors.append(f"Cloudflare ({cf_res.status_code}): {cf_res.text[:120]}")
+            errors.append(f"Cloudflare flux-1 ({cf_res.status_code}): {cf_res.text[:120]}")
         except Exception as e:
-            errors.append(f"Cloudflare error: {e}")
+            errors.append(f"Cloudflare flux-1 error: {e}")
     else:
         errors.append("CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN missing on Render")
 
     # 2. Gemini native image model (active if billing is linked to GEMINI_API_KEY)
     try:
         contents = [resolved_prompt]
-        if user_image and user_image.startswith("data:") and ";base64," in user_image:
+        if has_ref_image:
             header, b64_data = user_image.split(";base64,", 1)
             mime_type = header.replace("data:", "") or "image/png"
             contents = [
                 types.Part.from_bytes(data=base64.b64decode(b64_data), mime_type=mime_type),
-                prompt,
+                resolved_prompt,
             ]
         response = client.models.generate_content(
-            model="gemini-3.1-flash-lite-image",
+            model="gemini-3.1-flash-image",
             contents=contents,
             config=types.GenerateContentConfig(
                 response_modalities=["IMAGE"],
